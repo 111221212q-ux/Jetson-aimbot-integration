@@ -5,15 +5,19 @@ venv/
 __pycache__/
 *.py[cod]
 
-# ---- 编译产物 / 模型 (build/bin/engine/onnx/dataset 只留在部署机, 不进仓库) ----
+# ---- 编译产物和数据集 ----
 build/
 bin/
-engine/
-onnx/
 dataset/
+trt_timing_cache.cache
+
+# ---- 发布模型目录（由 Git LFS 跟踪） ----
+engine/*
+onnx/*
 *.engine
 *.onnx
-trt_timing_cache.cache
+!/engine/*.engine
+!/onnx/*.onnx
 
 # ---- WebUI 运行时状态 (config/profile/历史, 只留在设备上) ----
 webui/data/

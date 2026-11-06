@@ -1,4 +1,31 @@
-# Jetson-aimbot
+# Jetson-aimbot Integration
+
+## Nano 快速开始
+
+本仓库包含 Jetson Orin Nano 的识别程序、USB 鼠标透传、Windows 抓屏发送端、配置控制台，以及三角洲行动、CS2、APEX 和无畏契约的模型与配置。
+
+先安装 Git LFS，并用已获仓库访问权限的 GitHub 账号克隆。模型文件会检出到 `engine/` 和 `onnx/`。
+
+```bash
+git lfs install
+git clone https://github.com/111221212q-ux/Jetson-aimbot-integration.git
+cd Jetson-aimbot-integration
+git lfs pull
+```
+
+- `engine/` 保存供 Nano 加载的 TensorRT 引擎。引擎需要匹配设备的 GPU 和 TensorRT 环境。本项目的 Nano 构建使用 TensorRT 10.3。
+- `onnx/` 保存 Nano 项目中可用的 ONNX 源模型。若引擎和目标设备不兼容，有对应 ONNX 的模型可以在目标设备重新构建。 [模型替换与构建说明](docs/nano-deployment.md#替换模型接口)
+- `profiles/` 保存游戏、模型路径、标签和输入尺寸。`scripts/models.py list` 列出配置，`check` 检查指定配置与引擎的契约。
+
+在装有 JetPack、CUDA、TensorRT 10 和 OpenCV 4 的 Nano 上编译，然后检查所需游戏配置。
+
+```bash
+bash scripts/compile.sh
+python3 scripts/models.py list
+python3 scripts/models.py check delta-force
+```
+
+完成 Nano 的 USB 网络和 HID 配置后，已安装控制台服务的设备可以直接打开网页。需要前台启动时，在 Nano 的仓库目录执行 `sudo python3 webui/nano_server.py`。采集卡与 Windows 抓屏的配置方式见对应说明。 [Nano 控制台](http://192.168.55.1:8765/) · [部署说明](docs/nano-deployment.md) · [Windows 抓屏](docs/pc-input.md)
 
 当前Nano图形配置台：`http://192.168.55.1:8765/`，支持三角洲、CS/CS2、APEX、瓦洛兰特配置与切换，见[控制台说明](docs/nano-console.md)。USB名称与VID/PID已按用户要求设置为Razer Basilisk V3 /1532:0099，雷云功能协议尚未适配，见[身份设置与恢复](docs/usb-identity.md)。
 
@@ -47,8 +74,8 @@ arena/     pure-Python control-law simulator + benchmark suite
 webui/     browser control panel (FastAPI + vanilla JS): profile params, start/stop,
            hot-param push, calibration button, model/compile tasks, log stream
 build/     per-TU object files (not committed)
-engine/    TensorRT engines (not committed)
-onnx/      ONNX models (not committed)
+engine/    TensorRT engines tracked through Git LFS
+onnx/      ONNX models tracked through Git LFS
 ```
 
 ## Parameter face

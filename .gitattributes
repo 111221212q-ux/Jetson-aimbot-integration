@@ -17,3 +17,5 @@
 *.txt text eol=lf
 *.engine binary
 *.onnx binary
+/engine/*.engine filter=lfs diff=lfs merge=lfs -text
+/onnx/*.onnx filter=lfs diff=lfs merge=lfs -text
