@@ -388,9 +388,11 @@ static void ctrl_loop(UsbRawSession* s) {
             return;
         }
         switch (b.ev()->type) {
+#ifdef HAVE_USB_RAW_LIFECYCLE_EVENTS
         case USB_RAW_EVENT_RESET:                            // 重枚举: 端点失效, 待 SET_CONFIGURATION 重建
             on_reset(*s);
             break;
+#endif
         case USB_RAW_EVENT_CONTROL: {
             const usb_ctrlrequest& c = *reinterpret_cast<const usb_ctrlrequest*>(b.ev()->data);
             const uint8_t type = c.bRequestType & USB_TYPE_MASK;
@@ -414,6 +416,7 @@ static void ctrl_loop(UsbRawSession* s) {
             if (!answered) usbraw_ep0_stall(*s);
             break;
         }
+#ifdef HAVE_USB_RAW_LIFECYCLE_EVENTS
         case USB_RAW_EVENT_DISCONNECT:
         case USB_RAW_EVENT_SUSPEND:
             { std::lock_guard<std::mutex> lk(s->mtx); s->configured = false; }
@@ -423,6 +426,7 @@ static void ctrl_loop(UsbRawSession* s) {
               if (s->cfg_value == s->dev->config[5]) s->configured = true; }
             s->cv.notify_all();
             break;
+#endif
         default:
             break;
         }

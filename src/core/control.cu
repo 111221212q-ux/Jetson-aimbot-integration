@@ -33,6 +33,8 @@ struct LawIn {
     int16_t real_x = 0, real_y = 0;      // 真实鼠标本拍累计位移 (hid 透传合入)
     uint16_t btns = 0;                   // 触发键位字 (fire→LEFT_KEY, ads→RIGHT_KEY)
     bool pad = false;
+    bool record_counts = true;
+    bool middle_hip_toggle = false;
     uint8_t* rpt = nullptr;              // hid: HID_REPORT_LEN 字节报文 (只改写位移)
 };
 struct LawOut {
@@ -59,6 +61,13 @@ void law_tick(const LawIn& in, LawOut& out) {
     static auto last_press=std::chrono::steady_clock::now()-std::chrono::hours(1);
     static float rem_x=0,rem_y=0;
     static float int_x=0,int_y=0;
+    static float w_state=0;
+    static uint64_t last_epoch=0;
+    static bool last_ads=false;
+    static bool had_recoil_reference=false;
+    static bool hip_latched=false, previous_middle=true;
+    bool tracking=false;
+    bool hip_continuous=false;
 
     auto now=std::chrono::steady_clock::now();
     bool left=in.btns&LEFT_KEY, right=in.btns&RIGHT_KEY, side=in.btns&SIDE_KEY;
@@ -66,7 +75,14 @@ void law_tick(const LawIn& in, LawOut& out) {
     // ADS 键 = 右键位: 本拍的有效增益换算与逐帧消费者 (估计器自身运动补偿) 取
     //   同一状态, ADS 期间的补偿不漂。ADS 倍率在按住的那一拍就生效。
     const bool ads=right;
+    const auto reference=g_recoil_reference.load();
+    const bool has_recoil_reference=reference.x!=0||reference.y!=0;
+    if(has_recoil_reference!=had_recoil_reference){
+        rem_x=rem_y=int_x=int_y=0;
+        had_recoil_reference=has_recoil_reference;
+    }
     g_ads_down.store(ads);
+    if(ads!=last_ads){rem_x=rem_y=int_x=int_y=w_state=0;last_ads=ads;}
     // 账本→像素比例 (逐轴有效增益) 与账本来源都随输出模式 (io/pad_output.h):
     //   hid 的 px/count = s_hid_now, pad 的是有效满偏屏速换算
     const LedgerPxScale sc=own_motion_scale();
@@ -75,9 +91,21 @@ void law_tick(const LawIn& in, LawOut& out) {
     CalFrame cal;
     if (!in.pad) cal=hid_cal_tick(in.cam_fps, in.btns, now);
 
+    const bool assistance=g_aim_enabled.load();
+    const bool middle=(in.btns&MIDDLE_KEY)!=0;
+    const bool was_latched=hip_latched;
+    if(!in.middle_hip_toggle||!assistance||cal.active)hip_latched=false;
+    else if(middle&&!previous_middle&&!side)hip_latched=!hip_latched;
+    previous_middle=middle;
+    if(hip_latched!=was_latched){
+        last_press=now-std::chrono::milliseconds(KEEP_ALIVE_MS+1);
+        rem_x=rem_y=int_x=int_y=w_state=0;
+        std::cout<<"[HIP_TRACK] "<<(hip_latched?"on":"off")<<std::endl;
+    }
+
     int32_t fx=in.real_x, fy=in.real_y;
 
-    if (!g_aim_enabled.load()) {
+    if (!assistance) {
         // 接管关闭: 纯透传 — 不注入任何 counts; 瞄准状态复位
         // (标定激励是程序注入的移动, 与透传互斥), 重新开启后从干净状态起步
         rem_x=rem_y=0; int_x=int_y=0;
@@ -86,25 +114,38 @@ void law_tick(const LawIn& in, LawOut& out) {
         rem_x=rem_y=0; int_x=int_y=0;
     } else {
         int aim_mode=g_aim_mode.load();
-        bool trig=(aim_mode==2)?(left||right):(aim_mode==1)?right:left;
+        bool trig=(aim_mode==3)?(left||right||(middle&&!in.middle_hip_toggle)):
+                  (aim_mode==2)?(left||right):(aim_mode==1)?right:left;
         if(trig&&!side)last_press=now;
-        bool aiming=std::chrono::duration_cast<std::chrono::milliseconds>(
+        hip_continuous=hip_latched&&!ads&&!side;
+        bool aiming=hip_continuous||std::chrono::duration_cast<std::chrono::milliseconds>(
                         now-last_press).count()<=KEEP_ALIVE_MS;
+        tracking=aiming;
         if (in.pad) out.gate=aiming;                 // 注入门 = 触发保持窗 (接管开关已在上方分流)
         if (aiming) {
             float px,py,vx,vy,le,cs;bool valid;
             std::chrono::steady_clock::time_point tp;
             float ax_e,ay_e,last_dt,last_alpha,last_beta;
+            uint64_t epoch;
+            SourceStamp source;
             { std::lock_guard<std::mutex> lk(g_target.mtx);
               px=g_target.px;py=g_target.py;vx=g_target.vx;vy=g_target.vy;
               le=g_target.l_est_ms;cs=g_target.cs;
-              valid=g_target.valid;tp=g_target.t_pub;
+              source=g_target.source;
+              valid=g_target.valid&&(!hip_continuous||g_target.fire.enemy)&&
+                  (!g_target.ads_only||ads)&&source_fresh(source,g_pc_source_epoch.load(),
+                  std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count());tp=g_target.t_pub;
               ax_e=g_target.ax_e;ay_e=g_target.ay_e;
               last_dt=g_target.last_dt;last_alpha=g_target.last_alpha;
+              epoch=g_target.epoch;
               last_beta=g_target.last_beta; }
+            if(epoch!=last_epoch){
+                rem_x=rem_y=int_x=int_y=w_state=0;
+                last_epoch=epoch;
+            }
             double age=elapsed_ms(now,tp);
             if (valid&&age<TARGET_STALE_MS) {
-                const float max_v=g_max_v.load(), fov_r=g_fov_radius.load();
+                const float max_v=g_max_v.load(), fov_r=g_fov_radius.load()/source.pixels_per_unit;
                 // pad: 逐轴速度帽 = 该轴有效满偏屏速 (注入打满即该轴满偏行程);
                 //   spd 调大抬帽, 封顶在热参 -x。hid 两轴同为 -x
                 //   (max_vx==max_vy → 下方算式与单帽逐位相同)
@@ -126,16 +167,20 @@ void law_tick(const LawIn& in, LawOut& out) {
                 float eps_y=ay_e*last_dt*(last_alpha/b-0.5f);
                 float vffx=vx+eps_x, vffy=vy+eps_y;
                 float W=(float)age+Lc;
-                float ex=px+vffx*W+0.5f*ax_e*W*W-ifx;
-                float ey=py+vffy*W+0.5f*ay_e*W*W-ify;
+                float ex=px+vffx*W+0.5f*ax_e*W*W-ifx-reference.x/source.pixels_per_unit;
+                float ey=py+vffy*W+0.5f*ay_e*W*W-ify-reference.y/source.pixels_per_unit;
                 float r=std::hypot(ex,ey);
                 float L=std::max(1.0f,le);
-                float wn=(90.0f-FF_PM_DEG)*3.14159265358979f/180.0f/L;
+                float response=response_preference(ads,g_response_scale.load(),g_hip_response_scale.load());
+                float wn=(90.0f-FF_PM_DEG)*3.14159265358979f/180.0f/L*response;
                 float kp=2.0f*FF_ZETA*wn;
                 float ki=wn*wn;
                 float gate=FF_I_GATE/(FF_I_GATE+r);
-                float i_lim_x=FF_I_FRAC*max_vx/std::max(ki,1e-9f);
-                float i_lim_y=FF_I_FRAC*max_vy/std::max(ki,1e-9f);
+                float cap=response_preference(ads,g_integral_cap_scale.load(),g_hip_integral_cap_scale.load());
+                float i_lim_x=cap*FF_I_FRAC*max_vx/std::max(ki,1e-9f);
+                float i_lim_y=cap*FF_I_FRAC*max_vy/std::max(ki,1e-9f);
+                int_x=std::clamp(int_x,-i_lim_x,i_lim_x);
+                int_y=std::clamp(int_y,-i_lim_y,i_lim_y);
                 float vx_u=kp*ex+ki*int_x;
                 float vy_u=kp*ey+ki*int_y;
                 if (ex*ex+ey*ey>fov_r*fov_r) { int_x=int_y=0; }
@@ -149,20 +194,20 @@ void law_tick(const LawIn& in, LawOut& out) {
                 // 前馈 (sharp); CUSUM 告警 (模型破缺, 该轴 v̂ 已归零重拉)
                 // → 回到距离门控保守形态 (重拉期防二次过冲), 信任按标定
                 // L 尺度渐恢复 (无踢脚)。丢帧期按 L 时间尺度额外衰减。
-                static float w_state=0;
                 float w_inst=cs;
                 float rate=(w_inst>w_state)?(1.0f-std::exp(-TICK_MS/(2.0f*PRED_DT0)))
                                            :(1.0f-std::exp(-TICK_MS/std::max(1.0f,L)));
                 w_state+=rate*(w_inst-w_state);
-                float frame_dt=1000.0f/(float)in.cam_fps;
+                float frame_dt=source_period(source,1000.0f/(float)in.cam_fps);
                 float gap_scale=1.0f-std::clamp((float)(age-frame_dt)/std::max(1.0f,L),
                                                 0.0f,1.0f);
                 float ff_gate=gate+(1.0f-gate)*(1.0f-w_state);
-                float ff_eff=FF_GAIN_VAL*ff_gate*gap_scale;
+                float ff_eff=FF_GAIN_VAL*response_preference(ads,g_feedforward_scale.load(),g_hip_feedforward_scale.load())*ff_gate*gap_scale;
                 vx_u+=ff_eff*vffx;
                 vy_u+=ff_eff*vffy;
-                float vcx=std::clamp(vx_u,-max_vx,max_vx);
-                float vcy=std::clamp(vy_u,-max_vy,max_vy);
+                const float strength=g_aim_output_scale.load();
+                float vcx=strength*std::clamp(vx_u,-max_vx,max_vx);
+                float vcy=strength*std::clamp(vy_u,-max_vy,max_vy);
                 if (in.pad) { out.vx=vcx; out.vy=vcy; }   // 缝合: pad 交付期望速度
                 else {
                     // hid 落点: 每轴有效 s = 基数×100/spd_axis — 调大 spd = s 变小
@@ -176,11 +221,14 @@ void law_tick(const LawIn& in, LawOut& out) {
         } else { rem_x=rem_y=0; int_x=int_y=0; }
     }
 
+    g_hip_continuous.store(hip_continuous);
+    g_aim_tracking.store(tracking);
+    if(!tracking)w_state=0;
     if (!in.pad) {
         // hid 尾巴: 位移钳制 → 报文位移字节 → 账本 (标定期记的是激励的位移)
         fx=std::clamp(fx,-32768,32767); fy=std::clamp(fy,-32768,32767);
         in.rpt[3]=fx&0xFF; in.rpt[4]=fx>>8; in.rpt[5]=fy&0xFF; in.rpt[6]=fy>>8;
-        g_counts.add(now,(int)fx,(int)fy);
+        if (in.record_counts) g_counts.add(now,(int)fx,(int)fy);
     }
     // pad: 无报文/counts 尾巴 — 注入偏转与摇杆账本由 io/pad_output.cu 的 pad_merge
     //   按 合并偏转×实际拍时长 入账 (g_counts 不变式 3 的 pad 对应物)
@@ -188,9 +236,12 @@ void law_tick(const LawIn& in, LawOut& out) {
 
 } // namespace
 
-void control_apply(int cam_fps, uint8_t* rpt, int16_t real_x, int16_t real_y) {
+void control_apply(int cam_fps, uint8_t* rpt, int16_t real_x, int16_t real_y,
+                   bool record_counts, bool middle_hip_toggle) {
     LawIn in;
     in.cam_fps=cam_fps; in.real_x=real_x; in.real_y=real_y;
+    in.record_counts=record_counts;
+    in.middle_hip_toggle=middle_hip_toggle;
     in.btns=(uint16_t)(rpt[1]|(rpt[2]<<8)); in.rpt=rpt;
     LawOut out;
     law_tick(in,out);

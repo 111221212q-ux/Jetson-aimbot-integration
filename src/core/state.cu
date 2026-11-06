@@ -25,6 +25,7 @@ std::atomic<float> g_y_off_pct{65.0f};               // 瞄准高度偏移 % (-y
 std::atomic<float> g_max_v{1.5f};                    // 速度上限 px/ms (= -x / 1000)
 std::atomic<int>   g_aim_mode{0};                    // 触发键模式 (-k): 0=fire 1=ads 2=both
 std::atomic<float> g_fov_radius{FOV_RADIUS};         // FOV 半径 px (-r / 热参 fov)
+std::atomic<RecoilReference> g_recoil_reference{};
 std::atomic<bool>  g_aim_enabled{true};              // 鼠标接管 (-a / 热参 aim): false=纯透传不注入
 std::atomic<bool>  g_cap_fire{true};                 // 采集源开关 (-e / 热参): 开火截图
 std::atomic<bool>  g_cap_det{true};                  //   检测截图

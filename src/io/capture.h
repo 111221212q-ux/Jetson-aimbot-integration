@@ -10,12 +10,42 @@
 #pragma once
 
 #include <string>
+#include <atomic>
+#include <vector>
 
 #include "io/calib_run.h"      // CalMode (激励计划/注入单位) 与 CAL_VAR_* (回写 VAR 名)
+
+struct CaptureOptions {
+    std::string source="camera",pc_bind="192.168.55.1";
+    int pc_port=18804,pc_desktop_width=2560,pc_desktop_height=1440,pc_game_code=1,pc_crop_size=640;
+    float pc_max_age_ms=40,pc_coordinate_scale=1;
+    bool cuda_graph=false;
+    std::string format = "NV12";
+    std::string preprocess = "crop";
+    std::string output_format = "auto";
+    std::string video;
+    std::vector<int> classes;
+    std::vector<int> ads_classes;
+    std::vector<int> auto_fire_classes;
+    int auto_fire_ai_class=-1,auto_fire_body_class=-1;
+    std::vector<float> offsets;
+    std::vector<float> offset_pixels;
+    std::vector<float> offset_min_heights;
+    int expected_classes = 0;
+    int max_frames = 0;
+    bool diagnostics = false;
+    std::string telemetry;
+    int source_width=1920,source_height=1080;
+    bool mjpeg_roi=false;
+    bool fast_association=false;
+};
+
+// Nonzero on capture/model failure; EOF and a completed bounded run are successful.
+inline std::atomic<bool> capture_failed{false};
 
 void ai_thread(std::string model_path, int target_cls,
                std::string cam_dev, int cam_fps, bool preview,
                float init_l, std::string persist_path, const char* cal_var,
                CalMode cal_mode,
                std::string out_dir, int fire_ms, double auto_s,
-               int cooldown_ms, int jpeg_quality);
+               int cooldown_ms, int jpeg_quality, CaptureOptions options);

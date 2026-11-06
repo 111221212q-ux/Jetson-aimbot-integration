@@ -1,0 +1,93 @@
+{
+  "schema": 1,
+  "name": "VALORANT",
+  "engine": "engine/valorant-native.engine",
+  "labels": [
+    "body",
+    "head",
+    "teammate",
+    "breakable",
+    "dodge"
+  ],
+  "targets": [
+    {
+      "label": "head",
+      "y_percent": 50,
+      "y_pixels": 5,
+      "y_pixels_min_height": 12
+    },
+    {
+      "label": "body",
+      "y_percent": 80
+    }
+  ],
+  "preprocess": "crop",
+  "confidence": 0.35,
+  "fov": 300,
+  "delay_ms": 60,
+  "speed": [
+    100,
+    100
+  ],
+  "ads_speed": [
+    100,
+    100
+  ],
+  "capture": {
+    "device": "/dev/video0",
+    "format": "MJPG",
+    "fps": 50,
+    "width": 1920,
+    "height": 1080,
+    "mjpeg_roi": true
+  },
+  "contract": {
+    "sha256": "7d40b8f67153c58e678ade441e5054f3bec5115058bae22434e853fef3622d5d",
+    "tensorrt": "10.3.0",
+    "input": {
+      "name": "images",
+      "shape": [
+        1,
+        3,
+        640,
+        640
+      ],
+      "dtype": "DataType.FLOAT"
+    },
+    "output": {
+      "name": "output0",
+      "shape": [
+        1,
+        9,
+        8400
+      ],
+      "dtype": "DataType.FLOAT"
+    }
+  },
+  "aim_key": "any",
+  "control": {
+    "response_scale": 0.7,
+    "integral_cap_scale": 0.1,
+    "feedforward_scale": 0.25,
+    "hip_response_scale": 0.7,
+    "hip_integral_cap_scale": 0.1,
+    "hip_feedforward_scale": 0.25
+  },
+  "model_source": {
+    "url": "https://github.com/sakura-lj/valorant-ai-aim/blob/main/v11moudle/kenny_ultra_640_v11s.onnx",
+    "onnx_sha256": "07665caf1ede5f1ad2a88511a23901b1eb3476996361d308190ced5c4078e4d0",
+    "description": "VALORANT · YOLOv11s，头部优先，仅选择 head / body；未做本机标注准确率评估。"
+  },
+  "output_format": "raw",
+  "auto_fire": {
+    "enabled": false,
+    "observe_only": true,
+    "allow_ai": false,
+    "min_confidence": 0.7,
+    "inset": 0.1,
+    "confirm_frames": 2
+  },
+  "tracking": {
+    "fast_association": false
+  }
+}

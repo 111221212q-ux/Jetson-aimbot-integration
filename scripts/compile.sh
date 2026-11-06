@@ -8,15 +8,18 @@
 set -e
 ROOT="$(cd "$(dirname "$(realpath "$0")")/.." && pwd)"
 SRC="$ROOT/src"
-BUILD="$ROOT/build"
-BIN="$ROOT/bin"
+BUILD="${AIMBOT_BUILD_DIR:-$ROOT/build}"
+BIN="${AIMBOT_BIN_DIR:-$ROOT/bin}"
 mkdir -p "$BUILD" "$BIN"
 
 NVCC=/usr/local/cuda/bin/nvcc
 NVCC_FLAGS="-O3 -DNDEBUG -std=c++17 --use_fast_math"
-INCLUDES="-I$SRC -I/usr/include/opencv4 -I/usr/local/cuda/include"
-LIBS="-L/usr/local/cuda/lib64 -L/usr/lib/aarch64-linux-gnu"
-OCV="-lopencv_core -lopencv_videoio -lopencv_highgui -lopencv_imgproc -lopencv_video"
+if grep -q USB_RAW_EVENT_RESET /usr/include/linux/usb/raw_gadget.h; then
+    NVCC_FLAGS="$NVCC_FLAGS -DHAVE_USB_RAW_LIFECYCLE_EVENTS=1"
+fi
+INCLUDES="-I$SRC $(pkg-config --cflags opencv4) -I/usr/local/cuda/include"
+LIBS="-L/usr/local/cuda/lib64 -L/usr/lib/aarch64-linux-gnu $(pkg-config --libs-only-L opencv4)"
+OCV="-lopencv_core -lopencv_videoio -lopencv_highgui -lopencv_imgproc -lopencv_video -ljpeg -lzstd -lz"
 TRT="-lnvinfer -lnvinfer_plugin -lcudart -Xcompiler -pthread"
 
 # 模块清单 = src/ 下的全部编译单元 (main.cu 与 core/io 各 .cu 逐一对应)
@@ -33,6 +36,9 @@ for m in $MODULES; do
     OBJS="$OBJS $obj"
 done
 
+g++ -O3 -std=c++17 -I"$SRC" -c "$SRC/io/pc_filter.cpp" -o "$BUILD/io_pc_filter.o"
+OBJS="$OBJS $BUILD/io_pc_filter.o"
+
 # 链接: 控制律 ff_pi_acc + 可选训练数据采集 (截图写盘需要 imgcodecs)
 # shellcheck disable=SC2086
 $NVCC $OBJS $LIBS $OCV -lopencv_imgcodecs $TRT -o "$BIN/aimbot"
@@ -44,7 +50,7 @@ $NVCC $OBJS $LIBS $OCV -lopencv_imgcodecs $TRT -o "$BIN/aimbot"
 #   断言失败 (退出码非 0) 时 set -e 终止整个编译。
 # shellcheck disable=SC2086
 $NVCC -c "$SRC/core/control_test.cu" $NVCC_FLAGS $INCLUDES -o "$BUILD/control_test.o"
-CONTROL_TEST_OBJS=$(printf '%s\n' $OBJS | grep -v "build/main.o" | tr '\n' ' ')
+CONTROL_TEST_OBJS=$(printf '%s\n' $OBJS | grep -F -v "$BUILD/main.o" | tr '\n' ' ')
 # shellcheck disable=SC2086
 $NVCC "$BUILD/control_test.o" $CONTROL_TEST_OBJS $LIBS $OCV -lopencv_imgcodecs $TRT \
     -o "$BUILD/control_test"
@@ -69,4 +75,6 @@ $NVCC "$BUILD/calib_test.o" $CONTROL_TEST_OBJS $LIBS $OCV -lopencv_imgcodecs $TR
     -o "$BUILD/calib_test"
 "$BUILD/calib_test"
 
+g++ -O2 -std=c++17 -I"$SRC" "$ROOT/scripts/test/recoil_test.cpp" -o "$BUILD/recoil_test"
+"$BUILD/recoil_test"
 echo "✅ 编译完成 → $BIN"

@@ -22,6 +22,8 @@
 #include <opencv2/opencv.hpp>
 
 #include "core/control.h"
+#include "core/recoil.h"
+#include "core/source_fresh.h"
 
 // ========================= 系统常量 =========================
 constexpr size_t HID_REPORT_LEN  = 9;
@@ -91,8 +93,9 @@ extern std::atomic<bool> g_left_down;
 extern std::atomic<float> g_conf_thr;                // 置信度阈值 (-t)
 extern std::atomic<float> g_y_off_pct;               // 瞄准高度偏移 % (-y)
 extern std::atomic<float> g_max_v;                   // 速度上限 px/ms (= -x / 1000)
-extern std::atomic<int>   g_aim_mode;                // 触发键模式 (-k): 0=fire 1=ads 2=both
+extern std::atomic<int>   g_aim_mode;                // 0=fire 1=ads 2=left/right 3=left/right/middle
 extern std::atomic<float> g_fov_radius;              // FOV 半径 px (-r / 热参 fov)
+extern std::atomic<RecoilReference> g_recoil_reference;
 extern std::atomic<bool>  g_aim_enabled;             // 鼠标接管 (-a / 热参 aim): false=纯透传不注入
 extern std::atomic<bool>  g_cap_fire;                // 采集源开关 (-e / 热参): 开火截图
 extern std::atomic<bool>  g_cap_det;                 //   检测截图
@@ -127,18 +130,34 @@ inline double elapsed_ms(
 }
 
 // ---- 目标状态 ----
+#include "core/auto_fire.h"
 struct TargetState {
+    FireDetection fire;
+    uint64_t epoch = 0;                         // Changes with a new measurement track.
     float px = 0, py = 0, vx = 0, vy = 0;
     float ax_e = 0, ay_e = 0;                    // â 加速度估计 (px/ms², 0=未通过显著性/重建/门控)
     float last_dt = 1000.0f / 120.0f;            // 最近一帧的滤波增益 (供 â 反演与 ε 修正)
     float last_alpha = PRED_ALPHA0, last_beta = PRED_BETA0;
     float cs = 0;                                // CUSUM 告警电平 (σ 倍数归一, 信任度来源)
     bool  valid = false;
+    bool ads_only = false;                       // Published atomically with its target.
+    SourceStamp source;
     std::chrono::steady_clock::time_point t_pub;
     float l_est_ms = 60.0f;                      // 标定量: 环路延迟 (ms), 唯一被回写的量
     std::mutex mtx;
 };
 extern TargetState g_target;
+inline std::atomic<uint64_t> g_pc_source_epoch{0};
+inline std::atomic<bool> g_auto_fire_requested{false},g_auto_fire_accepted{false},g_auto_fire_busy{false};
+// Operator response preferences; defaults preserve the design bandwidth/cap.
+inline std::atomic<float> g_response_scale{1.0f}, g_integral_cap_scale{1.0f};
+inline std::atomic<float> g_feedforward_scale{1.0f};
+inline std::atomic<float> g_aim_output_scale{1.0f};
+// Negative means inherit the corresponding base/ADS operator preference.
+inline std::atomic<float> g_hip_response_scale{-1},g_hip_integral_cap_scale{-1},g_hip_feedforward_scale{-1};
+inline float response_preference(bool ads,float base,float hip){return !ads&&hip>=0?hip:base;}
+inline std::atomic<bool> g_aim_tracking{false};
+inline std::atomic<bool> g_hip_continuous{false};
 
 // ---- counts 历史 ----
 // 深度 = 3s 墙钟的拍数: run_calibration 按 g_counts.at(t−lag) 回溯, 最深的查询
@@ -180,6 +199,8 @@ private:
     std::deque<Sample> buf;
     long long cum_x = 0, cum_y = 0;
 };
+// HIDG recoil feedforward is paired with predicted weapon camera kick and is
+// excluded; this history retains accepted physical/aim camera motion.
 extern CountsHistory g_counts;
 
 struct MouseState {

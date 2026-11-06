@@ -5,9 +5,9 @@
 //    (resolve_cam_device)。测量方法 (停顿 + 三读数) 与激励计划在 io/calib_run.h。
 //
 //  采样几何 (与模型输入尺寸解耦; 推理链路的裁剪逐位不变):
-//    标定固定取采集帧的 640×640 居中裁剪, 灰度后 INTER_AREA 降到 320×320 的
-//    半分辨率相关域, 3×3 块 (域内块宽 106px)。相关域 1px = 2 屏幕像素
-//    (CALIB_SAMPLE_SCALE, 由裁剪/采样两边导出), 位移乘尺度还原成屏幕像素。
+//    标定取最多 640×640 的居中裁剪, 灰度后 INTER_AREA 降到 320×320 的
+//    相关域, 3×3 块 (域内块宽 106px)。640 裁剪时相关域 1px = 2 屏幕像素
+//    (CALIB_SAMPLE_SCALE)。更小的 ROI 按实际裁剪边长还原屏幕位移。
 //    跟模型走是不行的: 标定测的是屏幕物理位移, 换一个网络输入尺寸就换一个标定场
 //    (块宽变 → 量程与噪声底都变), 而标定值必须只依赖机器与游戏; 640 = 采集管道
 //    最小边长 (CAP_SIZE), 即与模型解耦后仍能共用的最小裁剪。
@@ -82,8 +82,9 @@ constexpr float CALIB_SAMPLE_SCALE = (float)CALIB_CROP_PX / (float)CALIB_SAMPLE_
 // 标定裁剪矩形 (居中正方形, 1:1): 纯函数 — 单测直接断言"居中且无缩放"
 struct CalCropRect { int x, y, w, h; };
 inline constexpr CalCropRect calib_crop_rect(int frame_w, int frame_h) {
-    return {(frame_w - CALIB_CROP_PX) / 2, (frame_h - CALIB_CROP_PX) / 2,
-            CALIB_CROP_PX, CALIB_CROP_PX};
+    const int frame_side = frame_w < frame_h ? frame_w : frame_h;
+    const int side = frame_side < CALIB_CROP_PX ? frame_side : CALIB_CROP_PX;
+    return {(frame_w - side) / 2, (frame_h - side) / 2, side, side};
 }
 
 // 可靠每帧位移上界 (屏幕 px) = 域内块宽的一半 × 尺度 = 106px。出处: 循环相关

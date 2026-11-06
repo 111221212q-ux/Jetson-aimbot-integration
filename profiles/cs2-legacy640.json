@@ -1,0 +1,63 @@
+{
+  "schema": 1,
+  "name": "CS/CS2 — T 阵营",
+  "engine": "engine/cs2-efc210d09d3a7e1c.engine",
+  "labels": [
+    "none",
+    "ct_body",
+    "ct_head",
+    "t_body",
+    "t_head"
+  ],
+  "targets": [
+    {
+      "label": "t_head",
+      "y_percent": 50
+    },
+    {
+      "label": "t_body",
+      "y_percent": 65
+    }
+  ],
+  "preprocess": "letterbox",
+  "confidence": 0.25,
+  "fov": 150,
+  "delay_ms": 60,
+  "speed": [
+    100,
+    100
+  ],
+  "ads_speed": [
+    100,
+    100
+  ],
+  "capture": {
+    "device": "/dev/video0",
+    "format": "MJPG",
+    "fps": 30
+  },
+  "contract": {
+    "sha256": "efc210d09d3a7e1cab26a750adc6ee54bcc26142d1cac09a80bf3f8ebe3599e4",
+    "tensorrt": "10.3.0",
+    "input": {
+      "name": "images",
+      "shape": [
+        1,
+        3,
+        640,
+        640
+      ],
+      "dtype": "DataType.FLOAT"
+    },
+    "output": {
+      "name": "output0",
+      "shape": [
+        1,
+        9,
+        8400
+      ],
+      "dtype": "DataType.FLOAT"
+    }
+  },
+  "aim_key": "any"
+}

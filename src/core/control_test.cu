@@ -24,12 +24,19 @@
 #include <functional>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <string>
 
 #include <sys/stat.h>
 #include <unistd.h>
 
 #include "core/calib.h"
+#include "core/target_lock.h"
+#include "../../scripts/test/target_lock_cases.h"
+#include "../../scripts/test/auto_fire_cases.h"
+#include "core/jpeg_roi.h"
+#include "core/trt.h"
+#include <opencv2/imgcodecs.hpp>
 #include "core/control.h"
 #include "core/estimator.h"
 #include "core/state.h"
@@ -87,6 +94,8 @@ static void arm_target(float px, float py) {
     g_target.last_alpha = PRED_ALPHA0; g_target.last_beta = PRED_BETA0;
     g_target.l_est_ms = (float)T_L;
     g_target.valid = true;
+    g_target.source = {};
+    g_target.ads_only = false;
     g_target.t_pub = shift_ms(std::chrono::steady_clock::now(), -10.0);
 }
 
@@ -120,6 +129,24 @@ int main() {
     g_aim_mode.store(2);                  // -k both: 左键与右键都触发
     g_spd_x.store(SPD_BASE); g_spd_y.store(SPD_BASE);
     g_ads_spd_x.store(SPD_BASE); g_ads_spd_y.store(SPD_BASE);
+
+    std::cout << "[source] Source deadlines and disconnect epochs\n";
+    {
+        int cx=0,cy=0;
+        measure(180,0,LEFT_KEY,cx,cy);
+        CHECK(cx>0,"Legacy camera source remains active");
+        for(bool expired:{false,true}){
+            reset_tick();arm_target(180,0);g_pc_source_epoch=9;
+            auto now=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+            {std::lock_guard<std::mutex> lock(g_target.mtx);g_target.source={expired?9u:8u,now+(expired?-1000:100000)};}
+            fire_tick(LEFT_KEY,cx,cy);CHECK(cx==0&&cy==0,"Expired/disconnected source suppresses correction");
+        }
+        reset_tick();arm_target(180,0);
+        auto now=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        {std::lock_guard<std::mutex> lock(g_target.mtx);g_target.source={9,now+100000,8.333f,4.0f/3};}
+        fire_tick(LEFT_KEY,cx,cy);CHECK(cx>0,"Fresh current stream allows correction");
+        reset_tick();arm_target(0,0);g_pc_source_epoch=0;
+    }
 
     std::cout << "[1] spd=100 即基线 (1 count = 1 px)\n";
     {
@@ -357,6 +384,289 @@ int main() {
         ::unlink(path.c_str());
     }
 
+    std::cout << "[8] Endpoint accounting: computed reports are not accepted writes\n";
+    {
+        reset_tick();
+        arm_target(80,40);
+        g_aim_enabled=true;
+        uint8_t report[HID_REPORT_LEN]={};
+        report[1]=LEFT_KEY;
+        control_apply(120,report,0,0,false);
+        CHECK((int16_t)(report[3]|(report[4]<<8))!=0,"Simulation computes a nonzero command");
+        CHECK(g_counts.cum().first==0&&g_counts.cum().second==0,"No movement enters the ledger before acceptance");
+        int x=(int16_t)(report[3]|(report[4]<<8)),y=(int16_t)(report[5]|(report[6]<<8));
+        g_counts.add(std::chrono::steady_clock::now(),x,y);
+        CHECK(g_counts.cum().first==x&&g_counts.cum().second==y,"Accepted movement enters the ledger exactly once");
+    }
+    std::cout << "[9] Any-button aim trigger includes middle and retains existing modes\n";
+    {
+        g_spd_x=SPD_BASE;g_spd_y=SPD_BASE;
+        CHECK(hotctl_apply("k","any")&&g_aim_mode.load()==3,"Hot parameter accepts all three mouse buttons");
+        for(uint16_t button:{LEFT_KEY,RIGHT_KEY,MIDDLE_KEY}){
+            reset_tick();arm_target(80,40);g_aim_enabled=true;
+            uint8_t report[HID_REPORT_LEN]={};report[1]=button;
+            control_apply(120,report,0,0,false);
+            CHECK((int16_t)(report[3]|(report[4]<<8))!=0,"Left/right/middle can trigger auxiliary movement");
+            CHECK(report[1]==button,"Original click bits remain in the report");
+        }
+        reset_tick();g_aim_mode=2;
+        usleep((KEEP_ALIVE_MS+1)*1000);
+        arm_target(80,40);g_aim_enabled=true;
+        uint8_t report[HID_REPORT_LEN]={};report[1]=MIDDLE_KEY;
+        control_apply(120,report,0,0,false);
+        CHECK(report[3]==0&&report[4]==0,"Existing both mode remains left/right only");
+    }
+    std::cout << "[middle] Hip tracking latch, ADS fallback and output guards\n";
+    {
+        reset_tick();
+        g_aim_mode=3;
+        auto tick=[](uint16_t buttons){
+            uint8_t report[HID_REPORT_LEN]={};
+            report[1]=uint8_t(buttons);
+            control_apply(120,report,0,0,false,true);
+            return (int16_t)(report[3]|(report[4]<<8));
+        };
+        arm_target(100,0);
+        {std::lock_guard<std::mutex> lock(g_target.mtx);g_target.fire.enemy=true;}
+        g_aim_enabled=true;
+        CHECK(tick(0)==0&&!g_hip_continuous.load(),"Starts with the latch off");
+        CHECK(tick(MIDDLE_KEY)>0&&g_hip_continuous.load(),"Middle press enables hip tracking");
+        CHECK(tick(MIDDLE_KEY)>0&&tick(0)>0,"Holding and releasing leave the latch on");
+        {std::lock_guard<std::mutex> lock(g_target.mtx);g_target.fire.enemy=false;}
+        CHECK(tick(0)==0,"A non-enemy cannot receive continuous correction");
+        {std::lock_guard<std::mutex> lock(g_target.mtx);g_target.fire.enemy=true;g_target.source={1,1};}
+        CHECK(tick(0)==0,"An expired frame cannot receive continuous correction");
+        arm_target(100,0);
+        CHECK(tick(MIDDLE_KEY)==0&&!g_hip_continuous.load(),"Second press stops immediately");
+        CHECK(tick(MIDDLE_KEY)==0&&tick(0)==0,"Held second press cannot rearm");
+        CHECK(tick(RIGHT_KEY)>0&&!g_hip_continuous.load(),"Ordinary ADS trigger still works");
+        tick(MIDDLE_KEY);
+        g_aim_enabled=false;
+        CHECK(tick(MIDDLE_KEY)==0&&!g_hip_continuous.load(),"Passthrough clears the latch");
+        g_aim_enabled=true;
+        CHECK(tick(MIDDLE_KEY)==0,"Re-enabling while held does not rearm");
+        reset_tick();g_aim_mode=2;
+    }
+    std::cout << "[micro] Output strength scales both axes and leaves physical movement intact\n";
+    {
+        int full_x=0,full_y=0,half_x=0,half_y=0;
+        g_aim_mode=2;
+        for(uint16_t trigger:{LEFT_KEY,RIGHT_KEY}){
+            g_aim_output_scale=1;
+            measure(240,120,trigger,full_x,full_y);
+            g_aim_output_scale=.5f;
+            measure(240,120,trigger,half_x,half_y);
+            CHECK(full_x>1&&full_y>1,"Full-strength response moves both axes");
+            CHECK(std::abs(2*half_x-full_x)<=1&&std::abs(2*half_y-full_y)<=1,
+                  "Half strength halves the quantized correction on both axes");
+        }
+        g_aim_output_scale=0;
+        reset_tick();arm_target(240,120);g_aim_enabled=true;
+        uint8_t report[HID_REPORT_LEN]={};report[1]=LEFT_KEY;
+        control_apply(120,report,7,-3,false);
+        CHECK((int16_t)(report[3]|(report[4]<<8))==7&&
+              (int16_t)(report[5]|(report[6]<<8))==-3,"Zero strength only emits physical movement");
+        g_aim_output_scale=1;reset_tick();
+    }
+    std::cout << "[10] Response preference, hot cap reduction and track epoch\n";
+    {
+        g_response_scale=1;g_integral_cap_scale=1;
+        reset_tick();arm_target(80,0);g_aim_enabled=true;
+        float base=0,y=0,soft=0;
+        control_apply_pad(120,LEFT_KEY,base,y);
+        reset_tick();arm_target(80,0);g_aim_enabled=true;
+        CHECK(hotctl_apply("response","0.8"),"Response preference accepted");
+        control_apply_pad(120,LEFT_KEY,soft,y);
+        CHECK(std::fabs(soft/base-.8f)<1e-4f,"First response P command is 80 percent");
+        for(int i=0;i<1000;++i)control_apply_pad(120,LEFT_KEY,soft,y);
+        CHECK(hotctl_apply("i_cap","0"),"Zero integral cap is supported");
+        control_apply_pad(120,LEFT_KEY,soft,y);
+        CHECK(std::fabs(soft-base*.8f)<1e-4f,"Shrinking cap removes stored I before output");
+        CHECK(!hotctl_apply("response","nan")&&!hotctl_apply("response","0")&&
+              !hotctl_apply("i_cap","-1"),"Invalid response/cap tokens rejected");
+        g_response_scale=1;g_integral_cap_scale=1;
+        for(int i=0;i<1000;++i)control_apply_pad(120,LEFT_KEY,soft,y);
+        {std::lock_guard<std::mutex> lk(g_target.mtx);++g_target.epoch;}
+        control_apply_pad(120,LEFT_KEY,soft,y);
+        CHECK(std::fabs(soft-base)<1e-4f,"Track epoch discards previous target integral");
+        EstimatorState estimator;
+        estimator.filt_init=true;estimator.fvx=3;estimator.fvy=-2;
+        estimator.ax_e=1;estimator.ybar_x=1;
+        uint64_t epoch;
+        {std::lock_guard<std::mutex> lk(g_target.mtx);epoch=g_target.epoch;}
+        estimator_step(estimator,std::chrono::steady_clock::now(),true,12,8,60,2,true);
+        CHECK(estimator.fx==12&&estimator.fy==8&&estimator.fvx==0&&estimator.fvy==0&&
+              estimator.ax_e==0&&estimator.ybar_x==0,"Reseeding clears previous velocity and acceleration");
+        {std::lock_guard<std::mutex> lk(g_target.mtx);
+         CHECK(g_target.epoch==epoch+1&&g_target.vx==0&&g_target.px==12,
+               "New epoch and fresh prediction publish together");}
+        auto velocity_command=[&](float ff){
+            reset_tick();arm_target(-.25f*float(T_L)*PRED_L_COMP,0);g_aim_enabled=true;
+            {std::lock_guard<std::mutex> lk(g_target.mtx);
+             g_target.vx=.25f;g_target.t_pub=std::chrono::steady_clock::now();}
+            g_feedforward_scale=ff;
+            float vx=0,vy=0;control_apply_pad(120,LEFT_KEY,vx,vy);return vx;
+        };
+        float full=velocity_command(1),quarter=velocity_command(.25f),off=velocity_command(0);
+        CHECK(std::fabs(full-.25f)<.02f&&std::fabs(quarter-.0625f)<.02f&&std::fabs(off)<.02f,
+              "Feedforward preference scales the velocity contribution independently");
+        CHECK(hotctl_apply("ff_scale","0.25")&&!hotctl_apply("ff_scale","nan")&&
+              !hotctl_apply("ff_scale","1.1"),"Feedforward hot parameter validates its range");
+        g_feedforward_scale=1;
+    }
+    std::cout << "[11] Persistent geometric target selection\n";
+    {
+        auto c=[](float x,int cl=1,int priority=0){return AimCandidate{x,0,16,20,x,0,.8f,cl,priority};};
+        TargetLock lock;
+        auto a=lock.select({c(-20),c(21)},0,true,150,KEEP_ALIVE_MS);
+        CHECK(a.index==0&&a.reseed,"Initial nearest target is acquired");
+        for(int i=1;i<=40;++i){
+            auto s=lock.select({c(-20-(i%2)),c(19+(i%2))},i*20,true,150,KEEP_ALIVE_MS);
+            CHECK(s.index==0&&!s.reseed,"Closer neighbour cannot steal a visible locked target");
+        }
+        auto missing=lock.select({c(19)},820,true,150,KEEP_ALIVE_MS);
+        CHECK(missing.index<0,"Missing lock emits no target despite visible neighbour");
+        auto recovery=lock.select({c(-20),c(19)},840,true,150,KEEP_ALIVE_MS);
+        CHECK(recovery.index==0&&recovery.reseed,"Gap recovery requests fresh prediction state");
+        lock.select({c(19)},860,true,150,KEEP_ALIVE_MS);
+        auto expired=lock.select({c(19)},1060,true,150,KEEP_ALIVE_MS);
+        CHECK(expired.index==0&&expired.reseed,"Expired identity permits clean acquisition");
+        auto release=lock.select({c(-5),c(19)},1080,false,150,KEEP_ALIVE_MS);
+        CHECK(release.index==0,"Release clears target preference");
+        lock=TargetLock{};
+        lock.select({c(40)},0,true,150,KEEP_ALIVE_MS,0,0);
+        auto moved=lock.select({c(10),c(40)},20,true,150,KEEP_ALIVE_MS,30,0);
+        CHECK(moved.index==0&&!moved.reseed,"Camera motion compensation preserves correspondence");
+        auto boundary=lock.select({c(26)},40,true,150,KEEP_ALIVE_MS,30,0);
+        CHECK(boundary.index<0,"Touching boxes are not evidence of a match");
+        lock=TargetLock{};
+        auto priority=lock.select({c(1,0,1),c(60,1,0)},0,true,150,KEEP_ALIVE_MS);
+        CHECK(priority.index==1,"Initial class priority remains ahead of distance");
+        CHECK(lock.select({c(60,0,1)},20,true,150,KEEP_ALIVE_MS).index<0,
+              "A different body part does not impersonate the locked class");
+        CHECK(lock.select({c(151)},240,true,150,KEEP_ALIVE_MS).index<0,"FOV exclusion remains enforced");
+        lock=TargetLock{};
+        auto shifted=lock.select({c(1),c(70)},0,true,15,KEEP_ALIVE_MS,0,0,0,0,0,70,0);
+        CHECK(shifted.index==1,"The impact reference moves the acquisition circle");
+        auto same=lock.select({c(70),c(45)},10,true,50,KEEP_ALIVE_MS,0,0,0,0,0,45,0);
+        CHECK(same.index==0&&!same.reseed,"Reference motion does not change geometric lock identity");
+    }
+    {
+        reset_tick();arm_target(0,0);
+        g_recoil_reference.store({0,-120});
+        {std::lock_guard<std::mutex> lk(g_target.mtx);g_target.source.pixels_per_unit=2;}
+        int x=0,y=0;
+        fire_tick(LEFT_KEY|RIGHT_KEY,x,y);
+        CHECK(x==0&&y>0,"An upward impact offset corrects downward only through tracking");
+        {std::lock_guard<std::mutex> lk(g_target.mtx);g_target.valid=false;}
+        fire_tick(LEFT_KEY|RIGHT_KEY,x,y);
+        CHECK(x==0&&y==0,"A recoil reference cannot move the mouse without a valid target");
+        g_recoil_reference.store({});
+        reset_tick();
+    }
+    std::cout << "[12] JPEG native-pixel crop and recovery\n";
+    {
+        cv::Mat image(720,1280,CV_8UC3);
+        for(int y=0;y<image.rows;++y)for(int x=0;x<image.cols;++x)
+            image.at<cv::Vec3b>(y,x)=cv::Vec3b(x%256,y%256,(x+y)%256);
+        std::vector<unsigned char> encoded;
+        CHECK(cv::imencode(".jpg",image,encoded,{cv::IMWRITE_JPEG_QUALITY,95}),"JPEG fixture encoded");
+        JpegRoiDecoder decoder;cv::Mat full,cropped;
+        CHECK(decoder.decode(encoded.data(),encoded.size(),1280,720,{0,0,1280,720},full),"Full JPEG fixture decodes");
+        cv::Rect roi(323,43,634,633);
+        CHECK(decoder.decode(encoded.data(),encoded.size(),1280,720,roi,cropped)&&
+              cropped.cols==roi.width&&cropped.rows==roi.height,"MCU-unaligned crop keeps exact requested dimensions");
+        if(!cropped.empty()&&!full.empty()){
+            cv::Mat expected=full(roi);
+            cv::Rect inner(2,2,roi.width-4,roi.height-4);
+            CHECK(cv::norm(expected(inner),cropped(inner),cv::NORM_INF)<=1,
+                  "ROI geometry and interior pixels agree with full decode");
+        }
+        const unsigned char bad[]={1,2,3,4};
+        CHECK(!decoder.decode(bad,sizeof(bad),1280,720,roi,cropped),"Malformed JPEG is rejected without aborting process");
+        CHECK(!decoder.decode(encoded.data(),encoded.size(),1920,1080,roi,cropped),"Unexpected source geometry rejected");
+        CHECK(!decoder.decode(encoded.data(),encoded.size(),1280,720,{-1,0,640,640},cropped),"Out-of-bounds crop rejected");
+        CHECK(decoder.decode(encoded.data(),encoded.size(),1280,720,roi,cropped),"Decoder recovers after rejected frames");
+    }
+    std::cout << "[13] Fixed source-pixel aim offset stays on the selected body part\n";
+    {
+        Detection head{100,100,20,20,.9f,1};
+        CHECK(aim_point_y(head,50,3)==103,"Head aim moves three pixels downward");
+        Detection large{512,512,100,100,.9f,1};
+        CHECK(aim_point_y(large,50,3)==515,"Pixel shift is independent of detection and input size");
+        Detection tiny{512,512,3,4,.9f,1};
+        CHECK(aim_point_y(tiny,50,3)==514,"Tiny head stops at the detected head bottom");
+        Detection body{100,100,100,100,.9f,0};
+        CHECK(aim_point_y(body,80,0)==70,"Body percentage point remains unchanged");
+        CHECK(aim_point_y(head,50,-100)==90,"Upward extreme is bounded by the same box");
+    }
+    std::cout << "[14] Tiny-head offset suppression and continuous size transition\n";
+    {
+        auto head=[](float height){return Detection{320,320,20,height,.9f,1};};
+        CHECK(aim_point_y(head(6),50,3,12)==320,"Distant six-pixel head stays at center");
+        CHECK(aim_point_y(head(12),50,3,12)==320,"Threshold equality suppresses the offset");
+        CHECK(aim_point_y(head(18),50,3,12)==321.5f,"Medium head gets half offset");
+        CHECK(aim_point_y(head(24),50,3,12)==323&&aim_point_y(head(40),50,3,12)==323,
+              "Large heads retain the full three pixels");
+        CHECK(std::fabs(aim_point_y(head(12.01f),50,3,12)-320)<.003f,
+              "Threshold crossing does not cause a three-pixel jump");
+        CHECK(aim_point_y(head(6),50,3,0)==323,"Omitted gate preserves legacy box-clamped behavior");
+        CHECK(aim_point_y(head(18),80,0,12)==aim_point_y(head(18),80,0,0),
+              "Zero-offset body target is unaffected by the gate");
+    }
+    std::cout << "[15] End-to-end row validation and ADS policy\n";
+    {
+        OutputLayout layout{6,300,false};float output[1800]={};
+        for(bool ads:{false,true}){
+            CHECK(targetClassAllowed(0,{1,0,3},{3},ads)&&targetClassAllowed(1,{1,0,3},{3},ads),"Enemy body/head eligible in both views");
+            CHECK(targetClassAllowed(3,{1,0,3},{3},ads)==ads,"AI eligibility follows ADS hold");
+            for(int cls:{2,4,5,6,7})CHECK(!targetClassAllowed(cls,{1,0,3},{3},ads),"Non-target classes remain excluded in both views");
+        }
+        float row[]={10,20,30,60,.8f,7};std::copy(row,row+6,output);
+        Detection d;
+        CHECK(decodeEndToEnd(output,layout,0,8,.35f,d)&&d.cx==20&&d.cy==40&&d.w==20&&d.h==40&&d.class_id==7,
+              "End-to-end coordinates and eight-class ID decode exactly");
+        for(float bad:{-1.0f,8.0f,1.5f,std::numeric_limits<float>::quiet_NaN()}){
+            output[5]=bad;CHECK(!decodeEndToEnd(output,layout,0,8,.35f,d),"Invalid class ID rejected before integer conversion");
+        }
+        output[5]=1;output[4]=1.1f;
+        CHECK(!decodeEndToEnd(output,layout,0,8,.35f,d),"Non-probability score rejected");
+        output[4]=.8f;output[2]=5;
+        CHECK(!decodeEndToEnd(output,layout,0,8,.35f,d),"Reversed rectangle rejected");
+        g_hip_response_scale=.35f;g_hip_integral_cap_scale=0;g_hip_feedforward_scale=0;
+        g_response_scale=.7f;g_integral_cap_scale=0;g_feedforward_scale=0;
+        g_aim_mode=3;reset_tick();arm_target(20,0);g_aim_enabled=true;
+        float hip=0,ads=0,y=0;
+        control_apply_pad(120,LEFT_KEY,hip,y);
+        reset_tick();arm_target(20,0);g_aim_enabled=true;
+        control_apply_pad(120,RIGHT_KEY,ads,y);
+        CHECK(std::fabs(hip/ads-.5f)<1e-4f,"Hip P response is half ADS at the same physical sensitivity");
+        {std::lock_guard<std::mutex> lk(g_target.mtx);g_target.ads_only=true;}
+        control_apply_pad(120,LEFT_KEY,hip,y);
+        CHECK(hip==0&&y==0,"Releasing ADS blocks an ADS-only target on that control tick");
+        control_apply_pad(120,RIGHT_KEY,ads,y);
+        CHECK(ads>0,"ADS-only target remains usable while right button is held");
+        EstimatorState est;
+        estimator_step(est,std::chrono::steady_clock::now(),true,10,4,60,2,true,true);
+        {std::lock_guard<std::mutex> lk(g_target.mtx);CHECK(g_target.ads_only,"Target eligibility publishes with estimator measurement");}
+        g_hip_response_scale=g_hip_integral_cap_scale=g_hip_feedforward_scale=-1;
+        g_response_scale=g_integral_cap_scale=g_feedforward_scale=1;
+    }
+    std::cout << "[16] Corroborated fast-target association\n";
+    fast_target_cases([](bool ok,const char* message){CHECK(ok,message);});
+    std::cout << "[17] Fresh-frame automatic fire and accepted button states\n";
+    {
+        EstimatorState state;FireDetection box;
+        box.sequence=42;box.cx=5;box.cy=3;box.w=20;box.h=30;box.confidence=.9f;box.enemy=true;
+        estimator_step(state,std::chrono::steady_clock::now(),true,5,3,78.2,2,true,false,&box);
+        {std::lock_guard<std::mutex> lock(g_target.mtx);
+         CHECK(g_target.valid&&g_target.fire.sequence==42&&g_target.fire.w==20,"Detection metadata publishes with the estimator target");
+         CHECK(std::isfinite(g_target.fire.sigma_x)&&g_target.fire.sigma_x>=0,"Published geometric uncertainty is finite");}
+        estimator_step(state,std::chrono::steady_clock::now(),false,0,0,78.2,2);
+        {std::lock_guard<std::mutex> lock(g_target.mtx);
+         CHECK(!g_target.valid&&g_target.fire.sequence==0,"Missing detections clear fire metadata in the same publication");}
+    }
+    auto_fire_cases([](bool ok,const char* message){CHECK(ok,message);});
     std::cout << (g_fail ? "FAILED\n" : "ALL PASS\n");
     return g_fail ? 1 : 0;
 }

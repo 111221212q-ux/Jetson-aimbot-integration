@@ -6,6 +6,7 @@
 // ============================================================================
 
 #include "io/hid_mouse.h"
+#include "io/tagged_hid_motion.h"
 
 #include <algorithm>
 #include <cctype>
@@ -14,8 +15,14 @@
 #include <iostream>
 #include <thread>
 #include <vector>
+#include <map>
+#include <memory>
 
 #include <fcntl.h>
+#include <fstream>
+#include <filesystem>
+#include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <linux/hid.h>                 // HID_DT_HID / HID_DT_REPORT (配置节里的类描述符类型值)
 #include <linux/input.h>
 #include <poll.h>
@@ -79,7 +86,134 @@ std::string find_mouse_device(const std::string& kw) {
     return {};
 }
 
+namespace {
+// A relative mouse needs both axes and a left button. Keyboard-only and
+// absolute-position devices are not compatible with this relative HID path.
+bool relative_mouse(int fd) {
+    uint8_t rel[(REL_MAX+8)/8]={},keys[(KEY_MAX+8)/8]={};
+    if (ioctl(fd,EVIOCGBIT(EV_REL,sizeof(rel)),rel)<0 ||
+        ioctl(fd,EVIOCGBIT(EV_KEY,sizeof(keys)),keys)<0) return false;
+    return (rel[REL_X/8]&(1<<(REL_X%8))) && (rel[REL_Y/8]&(1<<(REL_Y%8))) &&
+           (keys[BTN_LEFT/8]&(1<<(BTN_LEFT%8)));
+}
+
+uint16_t mouse_buttons(int fd) {
+    uint8_t keys[(KEY_MAX+8)/8]={};
+    if (ioctl(fd,EVIOCGKEY(sizeof(keys)),keys)<0) return 0;
+    uint16_t value=0;
+    for (int c=BTN_LEFT;c<=BTN_TASK;++c)
+        if (keys[c/8]&(1<<(c%8))) value|=1<<(c-BTN_LEFT);
+    return value;
+}
+
+struct AutoMouse {
+    int fd;
+    ino_t inode;
+    std::atomic<bool> active{true};
+    std::thread worker;
+    AutoMouse(int f,ino_t i):fd(f),inode(i){}
+};
+
+void auto_mouse_reader(MouseState& st) {
+    std::map<std::string,std::unique_ptr<AutoMouse>> mice;
+    // Button ownership is independent for each mouse; only key events touch
+    // this map. Discovery and filesystem access never run in a data reader.
+    std::map<std::string,uint16_t> buttons;
+    auto publish_buttons_locked=[&]() {
+        uint16_t merged=0;
+        for (auto& b:buttons) merged|=b.second;
+        st.buttons=merged;
+    };
+    auto remove=[&](std::string path) {
+        auto found=mice.find(path);
+        if(found==mice.end())return;
+        found->second->active=false;
+        if(found->second->worker.joinable())found->second->worker.join();
+        mice.erase(found);
+        std::cout<<"[MOUSE] detached "<<path<<std::endl;
+    };
+    auto scan=[&]() {
+        std::vector<std::string> removed;
+        for(auto& m:mice){
+            struct stat s{};
+            if(!m.second->active||stat(m.first.c_str(),&s)!=0||s.st_ino!=m.second->inode)
+                removed.push_back(m.first);
+        }
+        for(auto& path:removed)remove(path);
+        std::error_code ec;
+        for(auto& entry:std::filesystem::directory_iterator("/dev/input",ec)){
+            const auto name=entry.path().filename().string();
+            if(name.rfind("event",0)!=0||name.size()==5||
+               !std::all_of(name.begin()+5,name.end(),[](unsigned char c){return std::isdigit(c);}))continue;
+            std::string path=entry.path().string();
+            if(mice.count(path))continue;
+            int fd=open(path.c_str(),O_RDONLY|O_NONBLOCK|O_CLOEXEC);
+            if(fd<0)continue;
+            struct stat s{};
+            if(!relative_mouse(fd)||fstat(fd,&s)!=0||ioctl(fd,EVIOCGRAB,1)<0){close(fd);continue;}
+            // Preserve the established single-event, blocking-read path.
+            fcntl(fd,F_SETFL,fcntl(fd,F_GETFL)&~O_NONBLOCK);
+            auto mouse=std::make_unique<AutoMouse>(fd,s.st_ino);
+            AutoMouse* self=mouse.get();
+            {std::lock_guard<std::mutex> lock(st.mtx);
+             buttons[path]=mouse_buttons(fd);publish_buttons_locked();}
+            self->worker=std::thread([&,path,self]{
+                pollfd pfd{};pfd.fd=self->fd;pfd.events=POLLIN;
+                bool dropped=false;int errors=0;
+                while(global_running&&self->active){
+                    int pr=poll(&pfd,1,100);
+                    if(pr<0){if(errno==EINTR)continue;break;}
+                    if(pr==0)continue;
+                    if(!(pfd.revents&POLLIN))break;
+                    input_event ev{};
+                    ssize_t n=read(self->fd,&ev,sizeof(ev));
+                    if(n!=sizeof(ev)){
+                        if(n==0)break;
+                        if(errno==EINTR||errno==EAGAIN)continue;
+                        if(++errors>10)break;
+                        usleep(1000);continue;
+                    }
+                    errors=0;
+                    if(ev.type==EV_SYN&&ev.code==SYN_DROPPED){dropped=true;continue;}
+                    if(dropped){
+                        if(ev.type==EV_SYN&&ev.code==SYN_REPORT){
+                            auto current=mouse_buttons(self->fd);
+                            std::lock_guard<std::mutex> lock(st.mtx);
+                            buttons[path]=current;publish_buttons_locked();dropped=false;
+                        }
+                        continue;
+                    }
+                    std::lock_guard<std::mutex> lock(st.mtx);
+                    if(ev.type==EV_REL){
+                        if(ev.code==REL_X)st.rel_x+=ev.value;
+                        else if(ev.code==REL_Y)st.rel_y+=ev.value;
+                        else if(ev.code==REL_WHEEL)st.rel_wheel+=ev.value;
+                        else if(ev.code==REL_HWHEEL)st.rel_hwheel+=ev.value;
+                    }else if(ev.type==EV_KEY&&ev.code>=BTN_LEFT&&ev.code<=BTN_TASK){
+                        uint16_t bit=1<<(ev.code-BTN_LEFT);
+                        if(ev.value)buttons[path]|=bit;else buttons[path]&=~bit;
+                        publish_buttons_locked();
+                    }
+                }
+                ioctl(self->fd,EVIOCGRAB,0);close(self->fd);
+                {std::lock_guard<std::mutex> lock(st.mtx);buttons.erase(path);publish_buttons_locked();}
+                self->active=false;
+            });
+            mice.emplace(path,std::move(mouse));
+            char label[256]={};ioctl(fd,EVIOCGNAME(sizeof(label)),label);
+            std::cout<<"[MOUSE] attached "<<path<<" "<<label<<std::endl;
+        }
+    };
+    // A 500ms discovery target runs only in this supervisor. Input threads
+    // wake immediately for their own mouse and never wait for a directory scan.
+    std::cout<<"[MOUSE] automatic input: dedicated reader per mouse, hotplug enabled"<<std::endl;
+    while(global_running){scan();std::this_thread::sleep_for(std::chrono::milliseconds(500));}
+    while(!mice.empty())remove(mice.begin()->first);
+}
+} // namespace
+
 void reader_thread(const std::string& dev, MouseState& st) {
+    if (dev.empty()) {auto_mouse_reader(st);return;}
     int fd=open(dev.c_str(),O_RDONLY);
     if (fd<0) { std::cerr<<"无法打开鼠标\n"; global_running=false; return; }
     if (ioctl(fd,EVIOCGRAB,1)<0) std::cerr<<"警告: 无法独占鼠标\n";
@@ -258,8 +392,8 @@ void hid_report_submit(UsbRawSession& usb, int16_t rx, int16_t ry, int8_t w, int
 static std::thread g_reader;
 
 bool hid_mouse_start(MouseState& st, UsbRawSession& usb, const std::string& keyword) {
-    std::string real_dev=find_mouse_device(keyword);
-    if (real_dev.empty()) return false;      // 原因与候选清单已由 find_mouse_device 打印
+    std::string real_dev=keyword.empty()?"":find_mouse_device(keyword);
+    if (!keyword.empty()&&real_dev.empty()) return false;
     std::cout<<"✅ 鼠标: "<<real_dev<<"\n";
     g_reader = std::thread(reader_thread, real_dev, std::ref(st));
     static const UsbRawDeviceDef usb_dev = build_mouse_usb();   // 会话持有指针: 进程级寿命
@@ -277,4 +411,103 @@ void hid_mouse_stop(UsbRawSession& usb) {
     global_running = false;
     usbraw_stop(usb);                         // close 即解绑 UDC
     if (g_reader.joinable()) g_reader.join(); // 读取线程经 global_running 退出
+}
+
+static int g_gadget_fd=-1;
+static TaggedHidAxis g_pending_x,g_pending_y;
+static int g_pending_wheel=0;
+static unsigned long g_gadget_reports=0,g_gadget_busy=0;
+static HidButtonState g_gadget_buttons;
+static uint8_t g_gadget_button_mask=0;
+
+bool hid_gadget_start(MouseState& st, const std::string& keyword, const std::string& device) {
+    // Buttons and padding occupy one byte; X, Y and wheel are signed bytes.
+    const auto mouse_descriptor=[](uint8_t buttons) {
+        return std::vector<uint8_t>{
+            0x05,0x01,0x09,0x02,0xa1,0x01,0x09,0x01,0xa1,0x00,0x05,0x09,0x19,0x01,0x29,buttons,
+            0x15,0x00,0x25,0x01,0x95,buttons,0x75,0x01,0x81,0x02,0x95,0x01,0x75,uint8_t(8-buttons),0x81,0x03,
+            0x05,0x01,0x09,0x30,0x09,0x31,0x09,0x38,0x15,0x81,0x25,0x7f,0x75,0x08,0x95,0x03,
+            0x81,0x06,0xc0,0xc0};
+    };
+    const auto three_button=mouse_descriptor(3),five_button=mouse_descriptor(5);
+    std::string dev=keyword.empty()?"":find_mouse_device(keyword);
+    if (!keyword.empty()&&dev.empty()) return false;
+    int button_count=0;
+    const std::filesystem::path gadget_root="/sys/kernel/config/usb_gadget";
+    for (auto& gadget:std::filesystem::directory_iterator(gadget_root)) {
+        auto functions=gadget.path()/"functions";
+        if (!std::filesystem::exists(functions)) continue;
+        for (auto& f:std::filesystem::directory_iterator(functions)) {
+            if (f.path().filename().string().rfind("hid.",0)!=0) continue;
+            std::ifstream d(f.path()/"dev"); std::string node; d>>node;
+            struct stat stbuf{};
+            if (stat(device.c_str(),&stbuf)!=0 || !S_ISCHR(stbuf.st_mode)) continue;
+            // configfs exposes the hidg minor index through major:minor.
+            if (node!=std::to_string(major(stbuf.st_rdev))+":"+std::to_string(minor(stbuf.st_rdev))) continue;
+            std::ifstream desc(f.path()/"report_desc",std::ios::binary);
+            std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(desc)),{});
+            int length=0; std::ifstream(f.path()/"report_length")>>length;
+            if(length==4)
+                button_count=bytes==five_button?5:bytes==three_button?3:0;
+        }
+    }
+    if (!button_count) { std::cerr<<"HID gadget descriptor does not match the 4-byte encoder\n"; return false; }
+    g_gadget_button_mask=uint8_t((1u<<button_count)-1);
+    g_gadget_fd=open(device.c_str(),O_WRONLY|O_NONBLOCK);
+    if (g_gadget_fd<0) { std::cerr<<"Cannot open HID gadget: "<<device<<"\n"; return false; }
+    g_pending_x={};g_pending_y={};g_pending_wheel=0;
+    g_gadget_reports=g_gadget_busy=0;
+    g_gadget_buttons=HidButtonState{};
+    g_auto_fire_requested=g_auto_fire_accepted=g_auto_fire_busy=false;
+    g_reader=std::thread(reader_thread,dev,std::ref(st));
+    std::cout<<"[HIDG] "<<device<<"; "<<button_count<<" mouse buttons; composite USB network retained\n";
+    return true;
+}
+
+std::pair<int,int> hid_gadget_submit(const std::array<uint8_t,HID_REPORT_LEN>& report,int recoil_x,int recoil_y,bool recoil_active) {
+    std::pair<int,int> accepted_recoil{};
+    g_gadget_buttons.request(uint8_t(report[1]&g_gadget_button_mask),g_auto_fire_requested.load());
+    // Preserve relative motion across normal endpoint back-pressure. The bound
+    // is the internal signed-16 report domain, rather than an unbounded queue.
+    if(!recoil_active){g_pending_x.cancel_recoil();g_pending_y.cancel_recoil();}
+    g_pending_x.add((int16_t)(report[3]|(report[4]<<8)),recoil_x);
+    g_pending_y.add((int16_t)(report[5]|(report[6]<<8)),recoil_y);
+    g_pending_wheel=std::clamp(g_pending_wheel+(int8_t)report[7],-32767,32767);
+    do {
+        // Signed-8 relative fields have the descriptor's [-127,127] domain.
+        const auto x=g_pending_x.peek(),y=g_pending_y.peek();
+        int sx=x.total(),sy=y.total();
+        int sw=std::clamp(g_pending_wheel,-127,127);
+        uint8_t out[4]={g_gadget_buttons.desired(),uint8_t(sx),uint8_t(sy),uint8_t(sw)};
+        ssize_t n=write(g_gadget_fd,out,sizeof(out));
+        if (n!=sizeof(out)) {
+            g_gadget_buttons.written(false);g_auto_fire_busy=true;
+            if (n<0&&(errno==EAGAIN||errno==EWOULDBLOCK)) { ++g_gadget_busy; return accepted_recoil; }
+            std::cerr<<"HID gadget write failed\n"; global_running=false; return accepted_recoil;
+        }
+        g_gadget_buttons.written(true);g_auto_fire_busy=false;
+        g_auto_fire_accepted=g_gadget_buttons.automatic_accepted();
+        // Accepted camera motion excludes feedforward paired with weapon recoil.
+        g_counts.add(std::chrono::steady_clock::now(),x.normal,y.normal);
+        accepted_recoil.first+=x.recoil;accepted_recoil.second+=y.recoil;
+        ++g_gadget_reports;
+        g_pending_x.commit(x);g_pending_y.commit(y);g_pending_wheel-=sw;
+    } while (g_pending_x.pending()||g_pending_y.pending()||g_pending_wheel);
+    return accepted_recoil;
+}
+
+void hid_gadget_stop() {
+    g_auto_fire_requested=false;
+    global_running=false;
+    if (g_reader.joinable()) g_reader.join();
+    if (g_gadget_fd>=0) {
+        const uint8_t neutral[4]={};
+        (void)write(g_gadget_fd,neutral,sizeof(neutral));
+        close(g_gadget_fd); g_gadget_fd=-1;
+    }
+    auto accepted=g_counts.cum();
+    std::cout<<"[HIDG_SUMMARY] reports="<<g_gadget_reports<<" busy="<<g_gadget_busy
+             <<" accepted_x="<<accepted.first<<" accepted_y="<<accepted.second
+             <<" pending_x="<<g_pending_x.normal+g_pending_x.recoil
+             <<" pending_y="<<g_pending_y.normal+g_pending_y.recoil<<"\n";
 }

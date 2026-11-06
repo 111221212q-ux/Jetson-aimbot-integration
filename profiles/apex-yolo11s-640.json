@@ -1,0 +1,188 @@
+{
+  "schema": 1,
+  "name": "APEX · YOLO11s · 640",
+  "engine": "engine/apex-yolo11s-640-8f0d2a979a53de98.engine",
+  "labels": [
+    "body",
+    "class_1",
+    "class_2",
+    "class_3"
+  ],
+  "targets": [
+    {
+      "label": "body",
+      "y_percent": 50
+    }
+  ],
+  "preprocess": "crop",
+  "confidence": 0.4,
+  "fov": 920,
+  "delay_ms": 31.7,
+  "speed": [
+    190,
+    200
+  ],
+  "ads_speed": [
+    208,
+    202
+  ],
+  "capture": {
+    "device": "/dev/video0",
+    "format": "MJPG",
+    "fps": 50,
+    "width": 1920,
+    "height": 1080,
+    "mjpeg_roi": true,
+    "source": "pc",
+    "pc": {
+      "game": "apex",
+      "input_size": 640,
+      "crop_size": 640,
+      "port": 18804,
+      "desktop_width": 2560,
+      "desktop_height": 1440,
+      "nominal_fps": 120,
+      "max_frame_age_ms": 60,
+      "cuda_graph": true
+    }
+  },
+  "contract": {
+    "sha256": "8f0d2a979a53de98bb16732beacce1be1cf22de016ef34028c2a0581918c8920",
+    "tensorrt": "10.3.0",
+    "input": {
+      "name": "images",
+      "shape": [
+        1,
+        3,
+        640,
+        640
+      ],
+      "dtype": "DataType.FLOAT"
+    },
+    "output": {
+      "name": "output0",
+      "shape": [
+        1,
+        8,
+        8400
+      ],
+      "dtype": "DataType.FLOAT"
+    }
+  },
+  "aim_key": "both",
+  "control": {
+    "response_scale": 0.7,
+    "integral_cap_scale": 0.3,
+    "feedforward_scale": 0.25,
+    "hip_integral_cap_scale": 0.2
+  },
+  "model_source": {
+    "description": "APEX · YOLO11s · 640 · 数字类 0 为身体，其他类别待确认",
+    "file": "apex_v11s_640(2).onnx",
+    "onnx_sha256": "827c5b182a3842b359ea0de4ebf260d037d580ae0346050d94350f7a56e88d04",
+    "original_names": {
+      "0": "0",
+      "1": "1",
+      "2": "2",
+      "3": "3"
+    },
+    "class_mapping": {
+      "0": "body",
+      "1": "class_1",
+      "2": "class_2",
+      "3": "class_3"
+    }
+  },
+  "output_format": "raw",
+  "tracking": {
+    "middle_hip_toggle": false,
+    "fast_association": true
+  },
+  "auto_fire": {
+    "body_scale": 3,
+    "confirm_frames": 1,
+    "enabled": true,
+    "observe_only": false,
+    "allow_ai": true,
+    "hip_enabled": false
+  },
+  "calibration": {
+    "scene": "APEX 靶场 · PC 932→416 · 按住右键开镜",
+    "engine": "engine/apex-yolo26m-416-f67be83155e0a5e7.engine",
+    "source": "pc",
+    "input": [
+      416,
+      416
+    ],
+    "native_roi_size": 932,
+    "coordinate_scale": 1.3333333333333333,
+    "ads": {
+      "channel_delay_ms": 20.7,
+      "channel_mad_ms": 3.6,
+      "channel_readings": 8,
+      "sample_interval_ms": 7.01,
+      "processing_ms_estimate": 10.9636,
+      "processing_windows": 9,
+      "operating_delay_ms_estimate": 31.7,
+      "source_px_per_count": [
+        0.641,
+        0.6605000000000001
+      ],
+      "controller_px_per_count": [
+        0.48075,
+        0.49537500000000007
+      ],
+      "speed": [
+        208,
+        202
+      ],
+      "inlier_segments": {
+        "X": 4,
+        "Y": 3
+      },
+      "per_axis_segments": {
+        "X": 4,
+        "Y": 4
+      }
+    },
+    "hip": {
+      "channel_delay_ms": 18.5,
+      "channel_mad_ms": 1.8,
+      "channel_readings": 8,
+      "sample_interval_ms": 6.84,
+      "processing_ms_estimate": 10.967,
+      "processing_windows": 4,
+      "operating_delay_ms_estimate": 29.5,
+      "source_px_per_count": [
+        0.7023333333333333,
+        0.668
+      ],
+      "controller_px_per_count": [
+        0.5267499999999999,
+        0.5010000000000001
+      ],
+      "speed": [
+        190,
+        200
+      ],
+      "inlier_segments": {
+        "X": 4,
+        "Y": 4
+      },
+      "per_axis_segments": {
+        "X": 4,
+        "Y": 4
+      }
+    },
+    "ads_speed": [
+      208,
+      202
+    ],
+    "speed": [
+      190,
+      200
+    ],
+    "delay_ms": 31.7,
+    "measurement": "Channel measured while inference is paused. Operating estimate adds normal processing P50. The shared delay uses the larger of the two estimates."
+  }
+}

@@ -83,6 +83,213 @@ never reported as verified from here.
 
 ## Environment
 
+### Micro aim strength
+
+The per-game `control.micro_enabled` toggle and integer
+`control.micro_strength` (0–100, default 50) map to `--aim-strength` when
+enabled. The scalar multiplies the bounded aim correction on both axes
+before quantization or controller output. Without the flag the factor is
+1. Physical input and calibration follow their existing paths.
+
+### Middle-button hip tracking
+
+The HIDG launcher maps the per-game `tracking.middle_hip_toggle` setting to
+`--middle-hip-toggle`. A physical middle press toggles unscoped tracking.
+The continuous branch uses the same enemy class IDs as the fire gate and
+retains source freshness, the hip sensitivity slot and the configured target
+priority. The normal ADS trigger remains independent. The console exposes the
+setting for VALORANT, CS2 and APEX. See `docs/nano-console.md` for the button routing
+and reset behavior.
+
+### Native PC source
+
+`capture.source:pc` uses Windows DXGI GPU centre-crop of native2560×1440 to640 BGR,
+reversible row/color prediction and four parallel lossless zstd stripes over the
+private USB TCP link. It requires a640 crop model and matching desktop/calibration
+aspect ratios. `scripts/pc_sender.ps1` manages the per-user hidden sender task;
+`scripts/pc_capture.py`, `pc_dxgi.py`, `pc_codec.py`, `pc_protocol.py` own capture,
+encoding and protocol. `src/io/pc_reader.h`, `pc_decode.h`, `pc_protocol.h`,
+`pc_crc32.h`, `pc_filter.cpp/.h` own the bounded native receiver. The native filter
+is compiled with g++ for NEON; CUDA translation units include declarations only.
+`src/core/source_fresh.h` supplies independent deadline/epoch checks to control and
+automatic fire, preserving the estimator's publication-time coordinate semantics.
+`src/io/trt_graph.h` supplies fixed-buffer inference graphs with direct fallback.
+The Windows predictor dispatches SSSE3 at runtime with scalar/NumPy fallbacks;
+IEEE CRC32 can use ISA-L with a zlib fallback. The sender runs at ordinary Normal
+priority instead of inheriting scheduled-task BelowNormal and publishes diagnostic
+JSON with at most one background write. Source timestamps and packet bytes are
+unchanged. Same-input paired latency and physical-link limits:
+docs/pc-preparation-latency.md. Control preferences are outside this optimization.
+
+CLI: `--capture-source camera|pc`, `--pc-port`, `--pc-game-code 1…4`,
+`--pc-desktop WxH`, `--pc-max-age`, `--pc-coordinate-scale`, `--cuda-graph`.
+Generic PC defaults:192.168.55.1:18804,2560×1440,40ms freshness budget;
+the measured deployment uses60ms to cover the processing tail. PC spatial units
+normalize by desktop height / camera calibration height; FOV/aim offsets stay native
+pixels. The console exposes source, freshness and independent input/inference FPS.
+Protocol, exactness/performance evidence, setup and rollback: docs/pc-input.md.
+
+### PC416 recognition mode
+
+`profiles/delta-force-yolo26-416.json` couples a932-native centre ROI, GPU fractional
+area resize to416,416 BGR transport and the original supplied416 YOLO26m engine.
+APEX can select a native416 ROI with the same engine. NPC1v2 validates both416
+geometries and the scaled640 route. Native640 uses NPC1v1. Generation-tagged latest slots
+reject stale data spanning a mode change. Model selection changes engine and input
+geometry together. Inverse932/416 mapping preserves native FOV/pixel offsets and
+calibrated controller units. source/benchmark contracts, measurements, limits and
+rollback:docs/pc-416-mode.md. `--pc-crop-size` supplies native ROI side; capture-size
+is wire/model side. The legacy native640 contract above describes version1 only.
+
+### Nano model-profile deployment
+
+HIDG recoil is an optional per-game `recoil` weapon library. `scripts/recoil.py`
+validates card variables, fits absolute amplitude from operator-measured native
+pixel displacements, and exports `--recoil-data` for `core/recoil.h`. VALORANT
+uses native-screen pixels for its impact reference. Direct recoil uses counts. Physical
+left or actually accepted automatic fire, while ADS and assistance are active,
+drives one magazine-bounded1kHz curve. Defaults are disabled/observe-only with
+zero unmeasured amplitude. HIDG keeps accepted recoil feedforward separate from
+physical/aim camera-motion bookkeeping; endpoint backpressure never commits
+unaccepted counts, and release cancels queued recoil without discarding physical
+motion. Tests and calibration units: docs/recoil-model.md. GUI fit computes a
+draft; save/apply and weapon switching retain the existing profile contract.
+`data/recoil/delta-force.json` pins69 DFTTK bare-weapon ADS patterns (67 nonzero,
+93R/bow zero placeholders). `scripts/recoil_library.py` resolves compact baseline
+references, source loop semantics and fixed per-weapon normalization; the console's
+Delta-only `recoil_seed` action adds missing cards without replacing custom work.
+Current/reference multiplier ratios avoid double-scaling final-build plots. Bare
+cards start at1x with unmeasured pixel amplitude0; unavailable zero patterns cannot
+be armed. Library update/verification rules and source limits:docs/recoil-model.md.
+
+HIDG auto fire uses independent `auto_fire` JSON / `--auto-fire`; defaults disabled
+and observe-only. It requires physical ADS, enabled aim, fresh observations,
+eligible explicit head/body classes (CS2 ct/t head/body restricted to the selected
+target faction; AI opt-in), and observed/projected aim-centred
+windows intersected with configured detection bounds after an innovation-scale guard.
+`inset` accepts[-1,.45]: negatives expand both the aim window and detection clip.
+Body-only `body_scale`[.1,4] multiplies width/height (generic1, deployed Delta2);
+head/AI retain scale1. CLI maps the body label separately, independent of class order.
+Expansion may authorize pixels outside the real box; it is an operator preference,
+not an accuracy guarantee. Physical ADS/freshness/class/confidence/release still gate.
+Final published aim points include percentage/pixel/size-gated offsets. Observed
+geometry is translated by already-accepted camera motion rather than tested at an
+outdated camera position. Confirmation accepts1–10 frames (generic default2);
+Delta uses1 frame and inset.05 (generic default.10). No recoil. Virtual left is merged only
+after physical input reaches the law; successful HID button writes are tracked
+separately. Target metadata and estimator state publish under the same mutex.
+SIM is observe-only; no pad/raw-HID automatic button support. Current-PID JSON
+status is parsed by the USB console. Defaults, verification limits, output/USB
+back-pressure semantics and rollback: docs/auto-fire-design.md.
+
+Cooling uses the user-selected persisted `full` fan profile and active
+`nvfancontrol.service`; its temperature table requests the rated maximum6000RPM
+at all TMARGIN points (observed PWM255, approximately5700–5800RPM).
+The fixed-PWM `jetson-fan-pwm.service` boot override is disabled to avoid competing
+writers. Do not lower the selected full-speed fan as a performance optimization. Actual thermal,
+RPM/FPS observations, configuration ownership and backup: docs/nano-cooling.md.
+
+Delta can use user-supplied YOLO26m FP16 640, explicit `output_format:end2end`,
+batch-one `[1,300,6]` xyxy/conf/class rows with no extra NMS. Raw profiles retain
+their existing contract. ADS is physical right-button hold; `target.ads_only`
+publishes with estimator state and is enforced again by each control tick.
+Optional HIP response/I-cap/FF inherit base values when absent. Delta uses
+1/.125/1 in HIP and .90/.10/.80 in ADS; AI class3 is ADS-only. HIP response
+is capped at1, so the preferred1.25 multiplier saturates for that field. Details,
+verification, runtime measurements and rollback: docs/yolo26-deployment.md.
+
+Optional `tracking.fast_association` / `--fast-association` enables bounded,
+three-observation recovery for isolated same-class detections without overlapping
+boxes. Any observed same-class neighbour disables this recovery until trigger release;
+strict IoU remains first and absent detections never produce synthetic targets.
+Delta YOLO26m640 enables it; other profiles default off. It changes association only,
+not controller/estimator gains, mouse handling or calibration. Native tests, frozen
+baseline comparisons, ambiguity limits and rollback: docs/fast-target-tracking.md.
+
+The USB-local console is `webui/nano_server.py` / `nano_backend.py`, with static assets
+in `webui/nano_static/`. It binds192.168.55.1:8765, edits allowlisted JSON fields and
+switches the existing systemd process without upstream USB setup. Four game profiles:
+delta-force,cs2,apex,valorant. Detailed operation/tests/model origins:docs/nano-console.md.
+The user explicitly selected descriptor-only Razer identity1532:0099/productBasiliskV3.
+`scripts/usb_identity.py` applies/restores it with a rollback guard; boot identity unit
+is enabled after L4T/HID setup. Windows mouse/network work, but vendor-protocol interfaces
+have driver errors and Synapse is NOT verified/functional. Do not claim otherwise or
+change identity casually. VirtualHere/two-device forwarding was canceled; no client
+was installed/run. Original identity backup and restore are in docs/usb-identity.md.
+
+Operator/model-selected response preferences are optional JSON `control.response_scale`,
+`control.integral_cap_scale` and `control.feedforward_scale` (defaults1). Bandwidth
+scaling r yields Kp*r and Ki*r²; integral cap and velocity FF scale independently.
+Delta's PC ADS operating-point selection uses .90/.10/1.00, sensitivity slots194/191,
+and estimated operating delay55.3ms (measured ADS channel42.3ms/MAD5.3ms plus
+normal inference processing estimate13.03ms). Calibration pauses inference; raw
+channel and operating delay are distinct. Measurement and bounded preference
+selection: docs/pc-recalibration.md. Console saves operator-edited fields only;
+unmodified stale form fields cannot overwrite an external calibration update.
+It targets the user's faster-settling/lower-rebound objective under the recorded model,
+not universal superiority to the default law. Stronger response preferences trade
+mismatch rebound/settling for nominal response and tracking error; current comparisons
+and limits are in docs/yolo26-deployment.md. Earlier bounded design comparisons and
+regressions under stock120FPS metrics are in docs/control-tuning.md.
+Native speed/sensitivity scales retain their physical meaning. Lock/epoch semantics
+are in docs/nano-deployment.md.
+
+`scripts/models.py` validates and launches `profiles/*.json`. Profiles store label names,
+ordered target preferences and per-class offsets, capture format and preprocessing.
+`replace` checks static raw-YOLOv8/11 tensor shapes and class count, stores the engine under
+a content-derived name and switches the profile atomically; `rollback` validates the
+previous profile before restoring it. A recorded contract includes the engine hash and
+TensorRT version. Runtime mode defaults to `sim`; JSON profiles are independent of the
+upstream WebUI shell launchers. See `docs/nano-deployment.md` for the complete CLI contract.
+
+`src/io/capture` supports `--capture-format NV12|MJPG|YUY2`,
+`--preprocess crop|letterbox`, `--video` (simulation only), `--max-frames`,
+`--expected-classes`, ordered comma-separated `-c` IDs and paired `--target-offsets`.
+Letterbox preserves source-pixel geometry and uses the YOLO training padding value 114.
+Simulation opens no input/output device and never records computed counts as sent motion.
+
+`capture.mjpeg_roi` / `--mjpeg-roi` enables libjpeg-turbo native-pixel partial JPEG
+decode for live MJPG crop without preview/collection. A producer thread overlaps decode
+with inference and retains one latest immutable completed frame, not a FIFO. Frames
+older than TARGET_STALE_MS are rejected; persistent decode/read failure restores the
+full MJPG backend. Preview, source-image collection, letterbox and offline replay retain
+the full-frame path. The build links libjpeg-turbo (`-ljpeg`, headers required). Tests
+cover malformed JPEGs, MCU alignment, geometry rejection/recovery and a slow consumer.
+Native benchmarks, same-frame model comparison and rollback: `docs/pipeline-latency.md`.
+Preserve the1080p50 capture mode and native source pixels. Active Delta uses the640
+model/center ROI and a300px acquisition radius; its1024trial remains available.720p60 loses source
+detail. GPU throughput does not imply a higher fresh input frame rate.
+Targets accept optional `y_pixels` (default0), paired with CLI `--target-y-pixels` in
+the `-c` class order. `aim_point_y` adds this fixed source-pixel offset after coordinate
+backprojection and bounds it to the same detection box; preview uses the same helper.
+Targets also accept `y_pixels_min_height` (default0, size gate disabled), paired with
+CLI `--target-y-min-height`. The shared aim helper suppresses the extra pixel shift
+at/below that source-coordinate box height, ramps linearly to full shift at twice
+the height, and retains the same detection-box bounds. Delta head uses maximum+5px
+(down), min-height12 (full at24), body0; tests cover threshold equality/continuity,
+default behavior, class ordering and actual tiny/near static fixtures. See
+`docs/aim-point-offset.md` for configuration, validation and rollback.
+The acquisition radius and controller
+preferences remain independent of the model recognition area. Model-grid specialization,
+independent numeric checks, runtime comparison and rollback: `docs/recognition-1024.md`.
+
+`-M hidg` uses an existing composite gadget endpoint (`--hid-device`, default `/dev/hidg0`)
+instead of a raw-gadget session. It preserves the USB network gadget and validates the
+installed four-byte, three-button mouse descriptor. `control_apply(...,false)` computes
+a report without adding attempted motion to the ledger; `hid_gadget_submit` records
+only successful signed-8 report writes. Physical mouse input remains the evdev path.
+The estimator and control-law constants and mathematics are shared unchanged.
+Native `hid/pad/p5g` modes retain their raw-gadget session semantics.
+The default mouse reader (empty `-D`) discovers relative X/Y plus BTN_LEFT devices,
+with a dedicated single-event reader for each device and a separate discovery supervisor.
+Per-device button state is OR-merged and removed on unplug; new mice attach without restart.
+Explicit `-D` remains fixed-device input. JSON launchers treat `--mouse auto` as empty `-D`.
+Optional kernel uinput regression: `scripts/test/mouse_hotplug_test.cu`; the deployment
+kernel lacks uinput, so physical hotplug verification is required on this machine.
+Lifecycle event cases compile only when the installed Linux UAPI declares them. These native output
+paths still require the corresponding kernel support; a successful build is not a
+hardware validation. Compile-time OpenCV paths come from pkg-config.
+
 - This folder is a **Windows development mirror**; code editing only.
 - Compile and run happen on the Jetson. Deployment directory e.g. `<deploy-root>/`; layout (dev mirror matches deployment):
 

@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <vector>
@@ -58,6 +59,31 @@ inline float outVal(const float* o, const OutputLayout& l, int a, int i) {
     return l.attrs_first ? o[a*l.num+i] : o[i*l.attrs+a];
 }
 struct Detection { float cx,cy,w,h,conf; int class_id; };
+inline bool targetClassAllowed(int cls,const std::vector<int>& targets,
+                               const std::vector<int>& ads_only,bool ads){
+    return std::find(targets.begin(),targets.end(),cls)!=targets.end()&&
+           (ads||std::find(ads_only.begin(),ads_only.end(),cls)==ads_only.end());
+}
+// End-to-end rows are xyxy, probability, integer class ID. Class count comes
+// from the profile, since the six output fields do not encode that count.
+inline bool decodeEndToEnd(const float* o,const OutputLayout& l,int i,
+                          int classes,float threshold,Detection& d) {
+    float v[6];
+    for(int a=0;a<6;++a){v[a]=outVal(o,l,a,i);if(!std::isfinite(v[a]))return false;}
+    if(v[4]<threshold||v[4]>1||v[5]<0||v[5]>=classes||std::trunc(v[5])!=v[5]||
+       v[2]<=v[0]||v[3]<=v[1])return false;
+    d={(v[0]+v[2])*.5f,(v[1]+v[3])*.5f,v[2]-v[0],v[3]-v[1],v[4],int(v[5])};
+    return std::isfinite(d.cx)&&std::isfinite(d.cy)&&std::isfinite(d.w)&&std::isfinite(d.h);
+}
+// Apply fixed pixels after mapping detections to capture-source coordinates.
+// A small box keeps the aim point on its own body part rather than below it.
+inline float aim_point_y(const Detection& d,float percent,float pixel_shift=0,float min_height=0) {
+    // Zero shift at/below min_height, full shift at twice that size. The ramp
+    // avoids a discontinuous aim jump when box size crosses the threshold.
+    const float scale=min_height>0?std::clamp((d.h-min_height)/min_height,0.0f,1.0f):1.0f;
+    return std::clamp(d.cy+d.h*(.5f-percent/100.0f)+pixel_shift*scale,
+                      d.cy-d.h*.5f,d.cy+d.h*.5f);
+}
 std::vector<Detection> nms(const std::vector<Detection>& dets, float thr);
 
 // BGR (HWC) → RGB CHW 归一化预处理; is_float 选 float/half 输出布局

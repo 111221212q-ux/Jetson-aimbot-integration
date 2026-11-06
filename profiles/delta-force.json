@@ -1,0 +1,114 @@
+{
+  "schema": 1,
+  "name": "三角洲 YOLO26m 1020 原像素640",
+  "engine": "engine/delta-force-yolo26-640-17b3c74c5876b576.engine",
+  "labels": [
+    "body",
+    "head",
+    "teammate",
+    "ai",
+    "tool",
+    "down",
+    "fyb",
+    "laotai"
+  ],
+  "targets": [
+    {
+      "label": "head",
+      "y_percent": 35,
+      "y_pixels": 2,
+      "y_pixels_min_height": 20
+    },
+    {
+      "label": "body",
+      "y_percent": 80
+    },
+    {
+      "label": "ai",
+      "y_percent": 80,
+      "ads_only": true
+    }
+  ],
+  "preprocess": "crop",
+  "confidence": 0.35,
+  "fov": 300,
+  "delay_ms": 78.2,
+  "speed": [
+    194,
+    191
+  ],
+  "ads_speed": [
+    194,
+    191
+  ],
+  "capture": {
+    "device": "/dev/video0",
+    "format": "MJPG",
+    "fps": 50,
+    "width": 1920,
+    "height": 1080,
+    "mjpeg_roi": true
+  },
+  "contract": {
+    "sha256": "17b3c74c5876b576cc744ce100b84d019e17ab8455cdf00622867e5c00e5cd1d",
+    "tensorrt": "10.3.0",
+    "input": {
+      "name": "images",
+      "shape": [
+        1,
+        3,
+        640,
+        640
+      ],
+      "dtype": "DataType.FLOAT"
+    },
+    "output": {
+      "name": "output0",
+      "shape": [
+        1,
+        300,
+        6
+      ],
+      "dtype": "DataType.FLOAT"
+    },
+    "output_format": "end2end"
+  },
+  "aim_key": "any",
+  "control": {
+    "response_scale": 0.9,
+    "integral_cap_scale": 0.1,
+    "feedforward_scale": 0.8,
+    "hip_response_scale": 1,
+    "hip_integral_cap_scale": 0.125,
+    "hip_feedforward_scale": 1
+  },
+  "calibration": {
+    "scene": "ADS, settings confirmed unchanged",
+    "channel_delay_ms": 64.3,
+    "processing_ms_estimate": 13.9113,
+    "operating_delay_ms_estimate": 78.2,
+    "source_px_per_count": [
+      0.5163333333333333,
+      0.5245
+    ],
+    "verification": "ADS channel64.3ms plus current scalar processing median13.9113ms; HIP sensitivity not independently calibrated"
+  },
+  "output_format": "end2end",
+  "model_source": {
+    "description": "用户提供 YOLO26m 1020 · 640 · 8类；AI仅右键开镜，独立开镜/腰射参数",
+    "archive_sha256": "47510977cda5bb684f785f51d96aab6a61aa0a1db223dc5893527b36912baa0b",
+    "onnx_sha256": "e634ff2f0c19e2bb4f7c29ae666e0e98da97d3e4c6968915c0984a1f38636fe4",
+    "provenance": "User supplied ZIP; original author and training quality unverified"
+  },
+  "tracking": {
+    "fast_association": true
+  },
+  "auto_fire": {
+    "enabled": true,
+    "observe_only": false,
+    "allow_ai": true,
+    "min_confidence": 0.7,
+    "inset": 0.05,
+    "confirm_frames": 1
+  }
+}

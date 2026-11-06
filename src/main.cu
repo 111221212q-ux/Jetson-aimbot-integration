@@ -60,6 +60,8 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <sstream>
+#include <cmath>
 
 #include <signal.h>
 #include <sys/epoll.h>
@@ -68,6 +70,7 @@
 
 #include "core/calib.h"
 #include "core/control.h"
+#include "core/recoil.h"
 #include "core/state.h"
 #include "io/calib_run.h"
 #include "io/capture.h"
@@ -87,6 +90,60 @@ static std::string get_input_with_default(const std::string& prompt, const std::
 }
 
 // ========================= main =========================
+static FireDecision auto_fire_tick(AutoFire& machine,const AutoFireConfig& config,uint16_t physical,int fps,bool hidg){
+    FireFrame f;
+    const bool ads=(physical&RIGHT_KEY)!=0;
+    f.continuous_hip=!ads&&g_hip_continuous.load();
+    f.armed=hidg&&g_aim_enabled.load()&&(ads||f.continuous_hip)&&!(physical&BOTH_SIDE_KEYS)&&
+            !g_calib_collect.load()&&!g_calib_request.load();
+    f.period_ms=1000.0/std::max(1,fps);
+    if(config.enabled&&f.armed&&(!f.continuous_hip||config.hip_enabled)){
+        float px,py,vx,vy,ax,ay,le,dt,alpha,beta;
+        std::chrono::steady_clock::time_point tp;
+        {std::lock_guard<std::mutex> lock(g_target.mtx);
+         f.box=g_target.fire;f.epoch=g_target.epoch;
+         f.valid=g_target.valid&&source_fresh(g_target.source,g_pc_source_epoch.load(),
+             std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+         f.period_ms=source_period(g_target.source,float(f.period_ms));
+         const auto reference=g_recoil_reference.load();
+         f.reference_x=reference.x/g_target.source.pixels_per_unit;
+         f.reference_y=reference.y/g_target.source.pixels_per_unit;
+         px=g_target.px;py=g_target.py;vx=g_target.vx;vy=g_target.vy;
+         ax=g_target.ax_e;ay=g_target.ay_e;le=g_target.l_est_ms;tp=g_target.t_pub;
+         dt=g_target.last_dt;alpha=g_target.last_alpha;beta=g_target.last_beta;}
+        f.age_ms=elapsed_ms(std::chrono::steady_clock::now(),tp);
+        if(f.valid&&f.age_ms>=0&&f.age_ms<2*f.period_ms){
+            float horizon=float(f.age_ms)+le*PRED_L_COMP;
+            float ex=ax*dt*(alpha/std::max(beta,1e-9f)-.5f);
+            float ey=ay*dt*(alpha/std::max(beta,1e-9f)-.5f);
+            auto past=g_counts.at(shift_ms(tp,-double(le*PRED_L_COMP)));
+            auto now=g_counts.cum();
+            f.observed_shift_x=-s_hid_now(ads,0)*float(now.first-past.first);
+            f.observed_shift_y=-s_hid_now(ads,1)*float(now.second-past.second);
+            f.shift_x=px-f.box.aim_x+(vx+ex)*horizon+.5f*ax*horizon*horizon-
+                      s_hid_now(ads,0)*float(now.first-past.first);
+            f.shift_y=py-f.box.aim_y+(vy+ey)*horizon+.5f*ay*horizon*horizon-
+                      s_hid_now(ads,1)*float(now.second-past.second);
+        }
+    }
+    auto result=machine.step(config,f);
+    g_auto_fire_requested=result.press;
+    return result;
+}
+static void auto_fire_status(const AutoFireConfig& c,const FireDecision& d){
+    static auto last=std::chrono::steady_clock::time_point::min();
+    auto now=std::chrono::steady_clock::now();
+    if(last!=std::chrono::steady_clock::time_point::min()&&elapsed_ms(now,last)<(c.enabled?1000:10000))return;
+    last=now;
+    std::ostringstream line;
+    line<<"[AUTO_FIRE] {\"pid\":"<<getpid()<<",\"enabled\":"<<(c.enabled?"true":"false")
+        <<",\"observe_only\":"<<(c.observe_only?"true":"false")<<",\"hip_enabled\":"<<(c.hip_enabled?"true":"false")
+        <<",\"reason\":\""<<fire_reason(d.reason)
+        <<"\",\"would_fire\":"<<(d.would_fire?"true":"false")<<",\"requested\":"<<(d.press?"true":"false")
+        <<",\"accepted\":"<<(g_auto_fire_accepted.load()?"true":"false")
+        <<",\"busy\":"<<(g_auto_fire_busy.load()?"true":"false")<<"}\n";
+    std::cout<<line.str();
+}
 int main(int argc, char* argv[]) {
     std::cout<<"========================================\n"
              <<"  AI 视觉自瞄 (ff_pi_acc 控制律)\n"
@@ -94,7 +151,14 @@ int main(int argc, char* argv[]) {
 
     std::string a_m,a_c,a_t,a_y,a_d,a_f,a_x,a_l,a_S,a_k,a_v,a_r,a_D;
     std::string a_o,a_a,a_e,a_spd,a_adsspd; bool have_e=false;
-    std::string a_M,a_P,a_T; bool pad_dump=false;
+    std::string a_M,a_P,a_T; bool pad_dump=false, middle_hip_toggle=false;
+    CaptureOptions capture;
+    AutoFireConfig auto_fire_config;
+    AutoFire auto_fire_machine;
+    RecoilConfig recoil_config;
+    Recoil recoil_machine;
+    std::string auto_fire_classes;
+    std::string class_offsets,class_pixel_offsets,class_min_heights,ads_classes,hid_device="/dev/hidg0";
     int fire_ms=300; double auto_s=10;
     int cooldown_ms=500; int jpeg_q=95;
 
@@ -121,13 +185,122 @@ int main(int argc, char* argv[]) {
         else if (arg=="-r"&&i+1<argc) a_r=argv[++i];
         else if (arg=="-D"&&i+1<argc) a_D=argv[++i];
         else if (arg=="-M"&&i+1<argc) a_M=argv[++i];
+        else if (arg=="--recoil-data"&&i+1<argc) {
+            try {recoil_config=RecoilConfig::parse(argv[++i]);}
+            catch(const std::exception& e){std::cerr<<e.what()<<"\n";return 1;}
+        }
         else if (arg=="-P"&&i+1<argc) a_P=argv[++i];
         else if (arg=="-T"&&i+1<argc) a_T=argv[++i];
         else if (arg=="--pad-dump") pad_dump=true;
+        else if (arg=="--capture-format"&&i+1<argc) capture.format=argv[++i];
+        else if (arg=="--capture-source"&&i+1<argc){
+            capture.source=argv[++i];if(capture.source!="camera"&&capture.source!="pc")return 1;
+        }
+        else if (arg=="--pc-port"&&i+1<argc){capture.pc_port=std::stoi(argv[++i]);if(capture.pc_port<1024||capture.pc_port>65535)return 1;}
+        else if (arg=="--pc-game-code"&&i+1<argc){capture.pc_game_code=std::stoi(argv[++i]);if(capture.pc_game_code<1||capture.pc_game_code>4)return 1;}
+        else if (arg=="--pc-crop-size"&&i+1<argc){capture.pc_crop_size=std::stoi(argv[++i]);if(capture.pc_crop_size!=416&&capture.pc_crop_size!=640&&capture.pc_crop_size!=932&&capture.pc_crop_size!=1280)return 1;}
+        else if (arg=="--pc-max-age"&&i+1<argc){
+            capture.pc_max_age_ms=std::stof(argv[++i]);
+            if(!std::isfinite(capture.pc_max_age_ms)||capture.pc_max_age_ms<=0||capture.pc_max_age_ms>TARGET_STALE_MS)return 1;
+        }
+        else if (arg=="--pc-coordinate-scale"&&i+1<argc){
+            capture.pc_coordinate_scale=std::stof(argv[++i]);
+            if(!std::isfinite(capture.pc_coordinate_scale)||capture.pc_coordinate_scale<=0||capture.pc_coordinate_scale>4)return 1;
+        }
+        else if (arg=="--pc-desktop"&&i+1<argc){
+            std::string size=argv[++i];size_t split=size.find('x');if(split==std::string::npos)return 1;
+            capture.pc_desktop_width=std::stoi(size.substr(0,split));capture.pc_desktop_height=std::stoi(size.substr(split+1));
+            if(capture.pc_desktop_width<640||capture.pc_desktop_height<640)return 1;
+        }
+        else if (arg=="--cuda-graph")capture.cuda_graph=true;
+        else if (arg=="--preprocess"&&i+1<argc) capture.preprocess=argv[++i];
+        else if (arg=="--output-format"&&i+1<argc) {
+            capture.output_format=argv[++i];
+            if(capture.output_format!="raw"&&capture.output_format!="end2end")return 1;
+        }
+        else if (arg=="--ads-classes"&&i+1<argc) ads_classes=argv[++i];
+        else if (arg=="--video"&&i+1<argc) capture.video=argv[++i];
+        else if (arg=="--target-offsets"&&i+1<argc) class_offsets=argv[++i];
+        else if (arg=="--target-y-pixels"&&i+1<argc) class_pixel_offsets=argv[++i];
+        else if (arg=="--target-y-min-height"&&i+1<argc) class_min_heights=argv[++i];
+        else if (arg=="--expected-classes"&&i+1<argc) capture.expected_classes=std::stoi(argv[++i]);
+        else if (arg=="--max-frames"&&i+1<argc) capture.max_frames=std::stoi(argv[++i]);
+        else if (arg=="--hid-device"&&i+1<argc) hid_device=argv[++i];
+        else if (arg=="--telemetry"&&i+1<argc) capture.telemetry=argv[++i];
+        else if (arg=="--mjpeg-roi") capture.mjpeg_roi=true;
+        else if (arg=="--fast-association") capture.fast_association=true;
+        else if (arg=="--aim-strength"&&i+1<argc) {
+            std::string value=argv[++i];
+            size_t used=0;int percent=0;
+            try {percent=std::stoi(value,&used);} catch(const std::exception&) {return 1;}
+            if(used!=value.size()||percent<0||percent>100)return 1;
+            g_aim_output_scale.store(percent/100.f);
+        }
+        else if (arg=="--middle-hip-toggle") middle_hip_toggle=true;
+        else if (arg=="--auto-fire") auto_fire_config.enabled=true;
+        else if (arg=="--auto-fire-no-hip") auto_fire_config.hip_enabled=false;
+        else if (arg=="--auto-fire-allow-ai") auto_fire_config.allow_ai=true;
+        else if (arg=="--auto-fire-mode"&&i+1<argc){
+            std::string mode=argv[++i];if(mode!="observe"&&mode!="live")return 1;
+            auto_fire_config.observe_only=mode=="observe";
+        }
+        else if (arg=="--auto-fire-confidence"&&i+1<argc)auto_fire_config.min_confidence=std::stof(argv[++i]);
+        else if (arg=="--auto-fire-inset"&&i+1<argc)auto_fire_config.inset=std::stof(argv[++i]);
+        else if (arg=="--auto-fire-body-scale"&&i+1<argc)auto_fire_config.body_scale=std::stof(argv[++i]);
+        else if (arg=="--auto-fire-frames"&&i+1<argc)auto_fire_config.confirm_frames=std::stoi(argv[++i]);
+        else if (arg=="--auto-fire-classes"&&i+1<argc)auto_fire_classes=argv[++i];
+        else if (arg=="--auto-fire-ai-class"&&i+1<argc)capture.auto_fire_ai_class=std::stoi(argv[++i]);
+        else if (arg=="--auto-fire-body-class"&&i+1<argc)capture.auto_fire_body_class=std::stoi(argv[++i]);
+        else if (arg=="--capture-size"&&i+1<argc) {
+            std::string size=argv[++i];size_t split=size.find('x');
+            if(split==std::string::npos)return 1;
+            capture.source_width=std::stoi(size.substr(0,split));
+            capture.source_height=std::stoi(size.substr(split+1));
+            if(capture.source_width<=0||capture.source_height<=0)return 1;
+        }
         else if (arg=="--spd"&&i+1<argc) a_spd=argv[++i];
+        else if ((arg=="--hip-response"||arg=="--hip-i-cap"||arg=="--hip-ff-scale")&&i+1<argc) {
+            float value=std::stof(argv[++i]);
+            if(!std::isfinite(value)||value<0||value>1||(arg=="--hip-response"&&value==0))return 1;
+            auto& parameter=arg=="--hip-response"?g_hip_response_scale:arg=="--hip-i-cap"?g_hip_integral_cap_scale:g_hip_feedforward_scale;
+            parameter.store(value);
+        }
+        else if ((arg=="--response"||arg=="--i-cap"||arg=="--ff-scale")&&i+1<argc) {
+            float value=std::stof(argv[++i]);
+            bool response=arg=="--response";
+            if(!std::isfinite(value)||value<0||value>1||(response&&value==0))return 1;
+            auto& parameter=response?g_response_scale:arg=="--ff-scale"?g_feedforward_scale:g_integral_cap_scale;
+            parameter.store(value);
+        }
         else if (arg=="--ads-spd"&&i+1<argc) a_adsspd=argv[++i];
         else if (arg=="-h"||arg=="--help") {
-            std::cout<<"用法: "<<argv[0]<<" [自瞄选项] [采集选项]\n"
+            std::cout<<"Nano: -M sim|hidg|hid|pad|p5g; -c <ordered class IDs>\n"
+                "  --response (0,1] bandwidth scale; --i-cap [0,1] integral output cap scale\n"
+                "  --ff-scale [0,1] velocity feedforward scale\n"
+                "  --capture-format NV12|MJPG|YUY2 --preprocess crop|letterbox\n"
+                "  --capture-source camera|pc --pc-port <port> --pc-desktop <WxH>\n"
+                "  --pc-game-code [1,4] --pc-max-age <ms> --pc-coordinate-scale <native/reference>\n"
+                "  --pc-crop-size 416|640|932|1280 (matched to the model input)\n"
+                "  --cuda-graph captures fixed-device preprocess/inference/output operations\n"
+                "  --recoil-data <NRC1/NRC2/NRC3/NRC4 timed curve> supports HIDG or SIM observe mode\n"
+                "  --mjpeg-roi decodes only the unscaled MJPEG center ROI when full frames are unnecessary\n"
+                "  --target-offsets <percent,...> --expected-classes <count>\n"
+                "  --output-format raw|end2end --ads-classes <additional-class,...>\n"
+                "  --hip-response (0,1] --hip-i-cap [0,1] --hip-ff-scale [0,1]\n"
+                "  --target-y-pixels <pixels,...> per-class source-pixel shift, positive downward\n"
+                "  --target-y-min-height <pixels,...> zero shift below threshold, full at twice threshold\n"
+                "  --video <file> (sim only) --max-frames <count> --hid-device /dev/hidg0\n"
+                "  --telemetry <prefix> writes local detection JSONL and motion CSV\n"
+                "  --fast-association enables corroborated same-class motion recovery\n"
+                "  --aim-strength <0..100> scales aim corrections on both axes (default 100)\n"
+                "  --middle-hip-toggle toggles hands-free hip tracking (HIDG, uses --auto-fire-classes)\n"
+                "  --auto-fire --auto-fire-mode observe|live (HIDG, ADS or continuous hip tracking)\n"
+                "  --auto-fire-no-hip disables firing from continuous hip tracking\n"
+                "  --auto-fire-confidence [0,1] --auto-fire-frames [1,10]\n"
+                "  --auto-fire-classes <enemy IDs> --auto-fire-ai-class <ID> --auto-fire-allow-ai\n"
+                "  --auto-fire-inset <-1..0.45> --auto-fire-body-scale <0.1..4> --auto-fire-body-class <ID>\n"
+                "  --capture-size <width>x<height> matches the actual capture stream\n"
+                "用法: "<<argv[0]<<" [自瞄选项] [采集选项]\n"
                 "\n自瞄选项:\n"
                 "  -m <路径>  模型       -c <ID>   类别      -t <阈值> 置信度\n"
                 "  -y <偏移>  部位       -d <采集卡> 名字或 /dev/videoN\n"
@@ -135,7 +308,7 @@ int main(int argc, char* argv[]) {
                 "  -l <L>     初始延迟\n"
                 "  -S <脚本>  回写路径 (标定只写本输出模式的延迟 VAR:\n"
                 "             hid → HID_L_EST, pad → PAD_L_EST, p5g → P5G_L_EST)\n"
-                "  -k <键>   fire/ads/both  -v <y/n> 预览\n"
+                "  -k <键>   fire/ads/both/any (any includes middle)  -v <y/n> 预览\n"
                 "  --spd <x>[,<y>]      拉枪速度倍率逐轴 (默认 100 = 基线; 调大=更快; 热参 spdx/spdy)\n"
                 "  --ads-spd <x>[,<y>]  ADS 键按住时的同一对 (默认 100; 热参 adsspdx/adsspdy)\n"
                 "  -r <半径>  FOV 半径 px (默认 150, 10–1000)\n"
@@ -173,12 +346,77 @@ int main(int argc, char* argv[]) {
     } else { while(true) { std::cout<<"模型路径: "; std::getline(std::cin,model_path);
              if (std::ifstream(model_path).good()) break; std::cerr<<"文件不存在\n"; } }
 
-    int   cls     =std::stoi(!a_c.empty()?a_c:get_input_with_default("类别ID","0"));
+    std::istringstream class_stream(!a_c.empty()?a_c:get_input_with_default("类别ID","0"));
+    std::string class_item;
+    while (std::getline(class_stream,class_item,',')) {
+        size_t used=0; int value=std::stoi(class_item,&used);
+        if (used!=class_item.size()||value<0) return 1;
+        capture.classes.push_back(value);
+    }
+    if (capture.classes.empty()) return 1;
+    int cls=capture.classes.front();
     // 交互默认与启动模板/文档同值 (置信度 0.5; 速度上限 2000 = scripts/game/
     //   template.sh.example 里 MAX_SPEED 的成文推导的落点) — 只交互式跑固件的人与经
     //   webui/模板启动的人落在同一个工作点上。
     float conf    =std::stof(!a_t.empty()?a_t:get_input_with_default("置信度","0.5"));
+    if(!std::isfinite(auto_fire_config.min_confidence)||auto_fire_config.min_confidence<0||auto_fire_config.min_confidence>1||
+       !std::isfinite(auto_fire_config.inset)||auto_fire_config.inset< -1||auto_fire_config.inset>.45f||
+       !std::isfinite(auto_fire_config.body_scale)||auto_fire_config.body_scale<.1f||auto_fire_config.body_scale>4||
+       auto_fire_config.confirm_frames<1||auto_fire_config.confirm_frames>10||capture.auto_fire_ai_class< -1||capture.auto_fire_body_class< -1)return 1;
+    if(!auto_fire_classes.empty()){
+        std::istringstream ids(auto_fire_classes);std::string item;
+        while(std::getline(ids,item,',')){
+            size_t used=0;int value=std::stoi(item,&used);
+            if(used!=item.size()||value<0||(capture.expected_classes&&value>=capture.expected_classes))return 1;
+            capture.auto_fire_classes.push_back(value);
+        }
+    }
+    if(capture.expected_classes&&capture.auto_fire_ai_class>=capture.expected_classes)return 1;
+    if(capture.expected_classes&&capture.auto_fire_body_class>=capture.expected_classes)return 1;
     float y_off   =std::stof(!a_y.empty()?a_y:get_input_with_default("Y偏移","65"));
+    if(!ads_classes.empty()){
+        std::istringstream ids(ads_classes);std::string item;
+        while(std::getline(ids,item,',')){
+            size_t used=0;int value=std::stoi(item,&used);
+            if(used!=item.size()||value<0)return 1;
+            capture.ads_classes.push_back(value);
+        }
+    }
+    if (!class_offsets.empty()) {
+        std::istringstream offsets(class_offsets);
+        while (std::getline(offsets,class_item,',')) {
+            size_t used=0; float value=std::stof(class_item,&used);
+            if (used!=class_item.size()||!std::isfinite(value)||value<0||value>100) return 1;
+            capture.offsets.push_back(value);
+        }
+        if (capture.offsets.size()!=capture.classes.size()) return 1;
+    }
+    if (!class_pixel_offsets.empty()) {
+        std::istringstream pixels(class_pixel_offsets);
+        try {
+            while(std::getline(pixels,class_item,',')) {
+                size_t used=0;float value=std::stof(class_item,&used);
+                if(used!=class_item.size()||!std::isfinite(value)||std::fabs(value)>capture.source_height)return 1;
+                capture.offset_pixels.push_back(value);
+            }
+        } catch(const std::exception&) { return 1; }
+        if(capture.offset_pixels.size()!=capture.classes.size())return 1;
+    }
+    if (!class_min_heights.empty()) {
+        std::istringstream heights(class_min_heights);
+        try {
+            while(std::getline(heights,class_item,',')) {
+                size_t used=0;float value=std::stof(class_item,&used);
+                if(used!=class_item.size()||!std::isfinite(value)||value<0||value>capture.source_height)return 1;
+                capture.offset_min_heights.push_back(value);
+            }
+        } catch(const std::exception&) { return 1; }
+        if(capture.offset_min_heights.size()!=capture.classes.size())return 1;
+    }
+    if ((capture.format!="NV12"&&capture.format!="MJPG"&&capture.format!="YUY2")||
+        (capture.preprocess!="crop"&&capture.preprocess!="letterbox")||capture.max_frames<0) {
+        std::cerr<<"Invalid capture options\n"; return 1;
+    }
     int   cam_fps =std::stoi(!a_f.empty()?a_f:get_input_with_default("帧率","120"));
     cam_fps=std::clamp(cam_fps,1,240);
     float max_spd =std::stof(!a_x.empty()?a_x:get_input_with_default("最大速度","2000"));
@@ -211,11 +449,27 @@ int main(int argc, char* argv[]) {
     //   输出) — 互斥, 缺省 hid。三者的参数展开一致 (pad 与 p5g 只换输出后端,
     //   输入/合并/标定链与逐轴 spd 倍率完全共用), 各自独占 UDC 的 raw_gadget 会话。
     const std::string out_mode=a_M.empty()?"hid":a_M;
-    if (out_mode!="hid"&&out_mode!="pad"&&out_mode!="p5g") {
+    if (out_mode!="hid"&&out_mode!="pad"&&out_mode!="p5g"&&out_mode!="sim"&&out_mode!="hidg") {
         std::cerr<<"❌ 未知模式 \""<<out_mode<<"\" (用 hid / pad / p5g)\n"; return 1;
     }
     const bool p5g_mode=(out_mode=="p5g");
-    const bool pad_mode=(out_mode!="hid");        // 手柄通道: 输入/合并/标定/账本路由
+    const bool pad_mode=(out_mode=="pad"||out_mode=="p5g");
+    const bool sim_mode=(out_mode=="sim"), gadget_mode=(out_mode=="hidg");
+    if(middle_hip_toggle&&(!gadget_mode||capture.auto_fire_classes.empty())){
+        std::cerr<<"--middle-hip-toggle requires HIDG and enemy class IDs\n";return 1;
+    }
+    if(recoil_config.enabled&&!gadget_mode&&!(sim_mode&&recoil_config.observe_only)){
+        std::cerr<<"Recoil requires HIDG; SIM supports observe mode only\n";return 1;
+    }
+    // Bench-marked desktop/replay packets are admitted only without real I/O.
+    if(sim_mode&&capture.source=="pc")capture.pc_game_code=0;
+    if(auto_fire_config.enabled&&!gadget_mode&&!(sim_mode&&auto_fire_config.observe_only)){
+        std::cerr<<"Auto fire live output requires HIDG; SIM supports observe mode only\n";return 1;
+    }
+    capture.diagnostics=sim_mode;
+    if (!capture.video.empty()&&!sim_mode) {
+        std::cerr<<"Video files require -M sim\n"; return 1;
+    }
     // 标定回写的延迟 VAR: 三套输出各一格 (各脚本里各占一行), 按本次输出模式三选一。
     //   激励计划仍只有两套 (hid 一套, pad 与 p5g 共用), 变的是值落在哪个槽里。
     const char* cal_var = p5g_mode ? CAL_VAR_P5G : (pad_mode ? CAL_VAR_PAD : CAL_VAR_HID);
@@ -235,6 +489,7 @@ int main(int argc, char* argv[]) {
     std::string aim_key=!a_k.empty()?a_k:get_input_with_default("触发键","fire");
     int aim_mode=0;
     if(aim_key=="ads")aim_mode=1; else if(aim_key=="both")aim_mode=2;
+    else if(aim_key=="any")aim_mode=3;
     else if(aim_key!="fire")std::cerr<<"未知触发键, 用 fire\n";
     std::string pv=!a_v.empty()?a_v:get_input_with_default("预览(y/n)","n");
     bool preview=(pv=="y"||pv=="Y");
@@ -273,12 +528,25 @@ int main(int argc, char* argv[]) {
     if (do_collect) { ensure_dir(a_o); ensure_dir(a_o+"/fire");
                       ensure_dir(a_o+"/det"); ensure_dir(a_o+"/auto"); }
 
-    std::string cam_dev=resolve_cam_device(a_d.empty()?"/dev/video0":a_d);
-    if (cam_dev.empty()) return 1;
-    if (access(cam_dev.c_str(),F_OK)!=0) {
-        std::cerr<<"❌ 采集卡设备不存在: "<<cam_dev<<"\n"; return 1; }
-    std::cout<<"✅ 采集卡: "<<cam_dev<<"\n";
+    std::string cam_dev;
+    if (capture.source=="camera") {
+        cam_dev=capture.video.empty()?resolve_cam_device(a_d.empty()?"/dev/video0":a_d):capture.video;
+        if (cam_dev.empty()) return 1;
+        if (access(cam_dev.c_str(),F_OK)!=0) {
+            std::cerr<<"❌ 采集卡设备不存在: "<<cam_dev<<"\n"; return 1; }
+        std::cout<<"✅ 采集卡: "<<cam_dev<<"\n";
+    } else {
+        std::cout<<"✅ 采集源: PC 原生画面\n";
+    }
 
+    std::ofstream motion;
+    if (!capture.telemetry.empty()) {
+        motion.open(capture.telemetry+".motion.csv");
+        if (!motion) { std::cerr<<"Cannot open telemetry motion file\n";return 1; }
+        motion<<"steady_us,input_dx,input_dy,requested_dx,requested_dy,buttons,accepted_total_x,accepted_total_y,aim_enabled\n";
+    }
+    auto motion_time=std::chrono::steady_clock::now();
+    long long motion_ix=0,motion_iy=0,motion_ox=0,motion_oy=0;
     MouseState state;
     UsbRawSession usb;
     PadState padst;
@@ -287,7 +555,8 @@ int main(int argc, char* argv[]) {
     //   (0x2B81/0x0101; 真加密狗经 hidraw 作签名协处理器, 缺席不阻塞启动)
     if      (p5g_mode) { if (!pad_p5g_start())   return 1; }
     else if (pad_mode) { if (!pad_xinput_start()) return 1; }
-    else               { if (!hid_mouse_start(state,usb,a_D)) return 1; }
+    else if (gadget_mode) { if (!hid_gadget_start(state,a_D,hid_device)) return 1; }
+    else if (!sim_mode) { if (!hid_mouse_start(state,usb,a_D)) return 1; }
 
     signal(SIGINT,signal_handler); signal(SIGTERM,signal_handler);
     { std::lock_guard<std::mutex> lk(g_target.mtx); g_target.l_est_ms=init_l; }
@@ -306,6 +575,8 @@ int main(int argc, char* argv[]) {
     else if (pad_mode)
         std::cout<<"模式: pad (XInput 手柄 0x045E/0x028E 呈现给宿主, 物理手柄全透传"
                  <<(pad_dump?", --pad-dump 叠加打印":"")<<")  触发阈值="<<pad_trig_thr<<"%\n";
+    else if (sim_mode||gadget_mode)
+        std::cout<<"模式: "<<out_mode<<(sim_mode?" (no USB output)":" (existing composite HID)")<<"\n";
     else
         std::cout<<"模式: hid (USB raw_gadget 通用鼠标, 物理鼠标经 EVIOCGRAB 独占读取"
                     "并合并注入)\n";
@@ -335,7 +606,7 @@ int main(int argc, char* argv[]) {
     std::thread ai(ai_thread,model_path,cls,cam_dev,cam_fps,preview,
                    init_l,persist_path,cal_var,
                    pad_mode?CAL_MODE_PAD:CAL_MODE_HID,
-                   a_o,fire_ms,auto_s,cooldown_ms,jpeg_q);
+                   a_o,fire_ms,auto_s,cooldown_ms,jpeg_q,capture);
 
     int tfd=timerfd_create(CLOCK_MONOTONIC,0);
     struct itimerspec its{}; its.it_value.tv_nsec=1;
@@ -346,6 +617,7 @@ int main(int argc, char* argv[]) {
     epoll_ctl(ep,EPOLL_CTL_ADD,tfd,&evt);
 
     std::cout<<"✅ "<<DEFAULT_FREQ<<"Hz 运行中, Ctrl+C 停止\n";
+    if(middle_hip_toggle)std::cout<<"[HIP_TRACK] off (middle button toggle available)\n";
     while (global_running) {
         struct epoll_event evs[1];
         int nf=epoll_wait(ep,evs,1,500);
@@ -357,6 +629,76 @@ int main(int argc, char* argv[]) {
         }
         int16_t x,y;int8_t w,hw;uint16_t b;
         extract_and_clear(state,x,y,w,hw,b);
+        if (sim_mode||gadget_mode) {
+            std::array<uint8_t,HID_REPORT_LEN> rpt{};
+            rpt[0]=2; rpt[1]=sim_mode?LEFT_KEY:uint8_t(b); rpt[2]=uint8_t(b>>8);
+            rpt[3]=x&255; rpt[4]=x>>8; rpt[5]=y&255; rpt[6]=y>>8; rpt[7]=w;
+            auto recoil_step=[&](bool auto_requested) {
+                const bool permitted=gadget_mode&&g_aim_enabled.load()&&
+                    !g_calib_collect.load()&&!g_calib_request.load()&&!(b&BOTH_SIDE_KEYS);
+                const bool physical_left=(b&LEFT_KEY)!=0;
+                const bool auto_accepted=g_auto_fire_accepted.load();
+                // Even a one-tick press may already have reached the host.
+                const bool automatic=!recoil_config.reference_mode&&!physical_left&&auto_accepted;
+                const bool firing=automatic||recoil_firing(physical_left,auto_requested,auto_accepted);
+                return recoil_machine.step(recoil_config,
+                    std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(),
+                    permitted,(b&RIGHT_KEY)!=0,firing,automatic);
+            };
+            RecoilDecision recoil;
+            if(recoil_config.reference_mode){
+                // Use the last request and the completed HID write, before deciding the next request.
+                recoil=recoil_step(g_auto_fire_requested.load());
+                g_recoil_reference.store(recoil.reference);
+            }
+            control_apply(cam_fps,rpt.data(),x,y,false,middle_hip_toggle);
+            auto fire=auto_fire_tick(auto_fire_machine,auto_fire_config,b,cam_fps,gadget_mode);
+            uint16_t merged=fire_buttons(b,fire.press);
+            if(middle_hip_toggle&&g_aim_enabled.load())merged&=~MIDDLE_KEY;
+            if(gadget_mode){rpt[1]=uint8_t(merged);rpt[2]=uint8_t(merged>>8);}
+            if(!recoil_config.reference_mode)recoil=recoil_step(fire.press);
+            if (gadget_mode) {
+                const auto accepted=hid_gadget_submit(rpt,recoil.dx,recoil.dy,
+                    (!recoil_config.reference_mode||recoil_config.combined_mode)&&recoil.active&&!recoil_config.observe_only);
+                if(recoil_config.combined_mode)recoil_machine.accept(accepted.first,accepted.second);
+            }
+            else {
+                static unsigned sim_ticks=0;
+                if (++sim_ticks%DEFAULT_FREQ==0) {
+                    std::cout<<"SIM dx="<<(int16_t)(rpt[3]|(rpt[4]<<8))
+                             <<" dy="<<(int16_t)(rpt[5]|(rpt[6]<<8))<<" output=disabled\n";
+                }
+            }
+            auto_fire_status(auto_fire_config,fire);
+            {static auto status_at=std::chrono::steady_clock::now()-std::chrono::seconds(1);
+             auto stamp=std::chrono::steady_clock::now();
+             if(stamp-status_at>=std::chrono::seconds(1)){
+                status_at=stamp;
+                std::ostringstream line;line<<"[RECOIL] {\"pid\":"<<getpid()
+                  <<",\"enabled\":"<<(recoil_config.enabled?"true":"false")
+                  <<",\"observe_only\":"<<(recoil_config.observe_only?"true":"false")
+                  <<",\"mode\":\""<<(recoil_config.combined_mode?"combined":recoil_config.reference_mode?"reference":"direct")<<"\"";
+                if(recoil_config.combined_mode)line<<",\"combined_direct_percent\":"<<recoil_config.direct_percent;
+                line<<",\"reference_x\":"<<recoil.reference.x<<",\"reference_y\":"<<recoil.reference.y
+                  <<",\"active\":"<<(recoil.active?"true":"false")
+                  <<",\"round\":"<<recoil.round<<",\"reason\":\""<<recoil.reason<<"\"}\n";
+                std::cout<<line.str();}}
+            if (motion) {
+                motion_ix+=x;motion_iy+=y;
+                motion_ox+=(int16_t)(rpt[3]|(rpt[4]<<8));
+                motion_oy+=(int16_t)(rpt[5]|(rpt[6]<<8));
+                auto stamp=std::chrono::steady_clock::now();
+                // 50Hz samples separate source motion from requested and accepted output.
+                if (stamp-motion_time>=std::chrono::milliseconds(20)) {
+                    auto accepted=g_counts.cum();
+                    auto us=std::chrono::duration_cast<std::chrono::microseconds>(stamp.time_since_epoch()).count();
+                    motion<<us<<','<<motion_ix<<','<<motion_iy<<','<<motion_ox<<','<<motion_oy<<','<<b<<','
+                          <<accepted.first<<','<<accepted.second<<','<<g_aim_enabled.load()<<'\n';
+                    motion_ix=motion_iy=motion_ox=motion_oy=0;motion_time=stamp;
+                }
+            }
+            continue;
+        }
         hid_report_submit(usb,x,y,w,hw,b,[cam_fps](std::array<uint8_t,HID_REPORT_LEN>& rpt,
                                                    int16_t rx, int16_t ry) {
             control_apply(cam_fps,rpt.data(),rx,ry); });
@@ -367,11 +709,12 @@ int main(int argc, char* argv[]) {
     // 输出后端先停 (它持有 UDC 的 raw_gadget 会话), 再停输入读取线程与其它线程
     if (p5g_mode) pad_p5g_stop();
     else if (pad_mode) pad_xinput_stop();
-    else hid_mouse_stop(usb);
+    else if (gadget_mode) hid_gadget_stop();
+    else if (!sim_mode) hid_mouse_stop(usb);
     if (pad_reader.joinable()) pad_reader.join();
     hot.join(); ai.join();
     if (do_collect) writer.join();
     close(tfd);close(ep);
     std::cout<<"已停止\n";
-    return 0;
+    return capture_failed.load()?1:0;
 }

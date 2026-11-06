@@ -43,6 +43,7 @@ const float ACC_SNR        = 10.0f;  // â 显著性地板倍数 (盖过失配�
 // ========================= 触发键位 (HID 按钮位掩码) =========================
 const uint16_t LEFT_KEY  = 0x01;
 const uint16_t RIGHT_KEY = 0x02;
+const uint16_t MIDDLE_KEY = 0x04;
 const uint16_t SIDE_KEY  = 0x10;                     // 侧键2: 抑制自瞄
 const uint16_t SIDE_KEY2 = 0x08;                     // 侧键1
 const uint16_t BOTH_SIDE_KEYS = SIDE_KEY | SIDE_KEY2; // 双侧键: 标定触发
@@ -52,7 +53,9 @@ const int KEEP_ALIVE_MS = 200;                       // 松开触发键后保持
 // 控制拍 (周期 TICK_MS): 把自瞄指令 (counts) 与标定激励序列合成进 HID 报文的
 //  位移字节; 纯透传 (-a n / 热参 aim=0) 时不注入。cam_fps 用于丢帧期前馈衰减的
 //  时间尺度, rpt 为 HID_REPORT_LEN 字节报文缓冲 (只改写位移字节)。
-void control_apply(int cam_fps, uint8_t* rpt, int16_t real_x, int16_t real_y);
+// record_counts=false lets an endpoint record only successfully accepted writes.
+void control_apply(int cam_fps, uint8_t* rpt, int16_t real_x, int16_t real_y,
+                   bool record_counts=true, bool middle_hip_toggle=false);
 
 // pad 输出模式的律入口 (与 control_apply 同一份律数学, 逐句一致; 指标去向不同:
 //  hid 量化成 counts 写报文位移字节, pad 交付期望速度 px/ms 由合并层换算成摇杆

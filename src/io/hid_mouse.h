@@ -24,6 +24,8 @@ void extract_and_clear(MouseState& s, int16_t& x, int16_t& y,
 //   报错并列出全部候选 (歧义不猜 — 也要能点名真鼠标, 手柄插上时它的辅助鼠标
 //   接口同样匹配默认模式)。
 std::string find_mouse_device(const std::string& kw);
+// Empty dev discovers all relative mice, merges their buttons and reconnects.
+// An explicit dev retains single-device input semantics.
 void reader_thread(const std::string& dev, MouseState& st);
 
 // 每拍组包 (9 字节 = Report ID + 按钮 u16 + X/Y s16LE + 滚轮 s8 + 水平滚轮 s8),
@@ -37,3 +39,10 @@ void hid_report_submit(UsbRawSession& usb, int16_t rx, int16_t ry, int8_t w, int
 //   stop: 停会话 (close 即解绑 UDC) 并 join 读取线程。
 bool hid_mouse_start(MouseState& st, UsbRawSession& usb, const std::string& keyword);
 void hid_mouse_stop(UsbRawSession& usb);
+
+// Composite gadget: existing 4-byte boot mouse, three buttons, signed-8 axes.
+// Never binds/unbinds a UDC. The physical mouse is read with the same evdev path.
+bool hid_gadget_start(MouseState& st, const std::string& keyword, const std::string& device);
+std::pair<int,int> hid_gadget_submit(const std::array<uint8_t,HID_REPORT_LEN>& report,
+                                    int recoil_x=0,int recoil_y=0,bool recoil_active=false);
+void hid_gadget_stop();

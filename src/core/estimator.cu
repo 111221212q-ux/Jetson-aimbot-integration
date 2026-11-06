@@ -28,7 +28,8 @@ static inline float accel_est(float ybar, float m2, float beta, float dt,
 
 float estimator_step(EstimatorState& st, std::chrono::steady_clock::time_point now,
                      bool found, float best_dx, float best_dy,
-                     float l_est, float max_v) {
+                     float l_est,float max_v,bool reseed,bool ads_only,const FireDetection* fire,SourceStamp source) {
+    if(reseed)st=EstimatorState{};
     float dt=(float)elapsed_ms(now,st.t_prev); st.t_prev=now;
     dt=std::clamp(dt,1.0f,100.0f);
     // 本帧的自身运动换算快照: 账本来源 (hid = g_counts / pad = 摇杆账本) 与
@@ -124,15 +125,19 @@ float estimator_step(EstimatorState& st, std::chrono::steady_clock::time_point n
                    st.last_dt=dt; st.last_alpha=alpha; st.last_beta=beta; }
         }
         { std::lock_guard<std::mutex> lk(g_target.mtx);
+          if(reseed)++g_target.epoch;
+          g_target.fire=fire?*fire:FireDetection{};
+          g_target.fire.sigma_x=std::sqrt(std::max(0.0f,st.sig2rx));
+          g_target.fire.sigma_y=std::sqrt(std::max(0.0f,st.sig2ry));
           g_target.px=st.fx;g_target.py=st.fy;g_target.vx=st.fvx;g_target.vy=st.fvy;
           g_target.ax_e=st.ax_e;g_target.ay_e=st.ay_e;
           g_target.last_dt=st.last_dt;g_target.last_alpha=st.last_alpha;
           g_target.last_beta=st.last_beta;
           g_target.cs=std::max(st.csx,st.csy)/CUSUM_H;
           g_target.l_est_ms=l_est;
-          g_target.t_pub=now;g_target.valid=true; }
+          g_target.t_pub=now;g_target.valid=true;g_target.ads_only=ads_only;g_target.source=source; }
     } else {
-        std::lock_guard<std::mutex> lk(g_target.mtx); g_target.valid=false;
+        std::lock_guard<std::mutex> lk(g_target.mtx); g_target.valid=false;g_target.fire=FireDetection{};
     }
     return dt;
 }

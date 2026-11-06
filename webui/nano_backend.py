@@ -1,0 +1,293 @@
+"""JSON profile console; the running USB gadget is never reconfigured."""
+from copy import deepcopy
+import json
+import os
+import re
+import socket
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/'scripts'))
+import models
+import recoil
+
+GAMES={'delta-force':('三角洲行动','DELTA FORCE'), 'cs2':('反恐精英 2','COUNTER-STRIKE 2'),
+       'apex':('APEX 英雄','APEX LEGENDS'),'valorant':('无畏契约','VALORANT')}
+UNIT='jetson-aimbot-passthrough.service'
+VARIANTS={'delta-force':['delta-force-640','delta-force-1024','delta-force-yolo26-640','delta-force-yolo26-416'],
+          'cs2':['cs2-yolo26m-416','cs2-yolo26s-416','cs2-legacy640'],
+          'apex':['apex-yolo11s-640','apex-yolo26m-416','apex-legacy640'],
+          'valorant':['valorant-yolo26s-640','valorant-yolo26s-416','valorant-legacy640']}
+
+
+class Console:
+    def __init__(self,root=ROOT):
+        self.root=Path(root)
+        self.lock=threading.Lock()
+        self.cpu_previous=None
+        self.last_status=(0,{})
+        self.gpu_sample={}
+    def start_telemetry(self):
+        if Path('/proc/stat').exists() and shutil.which('tegrastats'):
+            threading.Thread(target=self.gpu_worker,daemon=True).start()
+
+    def gpu_worker(self):
+        try:
+            process=subprocess.Popen(['tegrastats','--interval','2000'],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True)
+            for line in process.stdout:
+                gpu=re.search(r'GR3D_FREQ (\d+)%',line);temp=re.search(r'gpu@([\d.]+)C',line)
+                if gpu:self.gpu_sample['gpu']=int(gpu[1])
+                if temp:self.gpu_sample['temperature']=float(temp[1])
+        except OSError:pass
+
+    def command(self,args,timeout=12):
+        result=subprocess.run(args,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
+                              text=True,timeout=timeout)
+        if result.returncode:raise ValueError((result.stderr or result.stdout or '操作失败')[-2000:])
+        return result.stdout
+
+    def path(self,game):
+        if game not in GAMES:raise ValueError('未知游戏')
+        return self.root/'profiles'/f'{game}.json'
+
+    def profile(self,game):
+        return models.validate_profile(json.loads(self.path(game).read_text(encoding='utf-8')))
+
+    def service(self):
+        try:
+            raw=self.command(['systemctl','show',UNIT,'-p','ActiveState','-p','MainPID','-p','NRestarts'])
+            fields=dict(line.split('=',1) for line in raw.splitlines() if '=' in line)
+            pid=int(fields.get('MainPID',0))
+            argv=(Path('/proc')/str(pid)/'cmdline').read_bytes().decode().split('\0') if pid else []
+            def arg(name,default=''):
+                return argv[argv.index(name)+1] if name in argv else default
+            engine=arg('-m')
+            pc_geometry=None
+            if arg('--capture-source')=='pc':
+                wire=int(arg('--capture-size','640x640').split('x')[0])
+                crop=int(arg('--pc-crop-size',str(wire)))
+                pc_geometry=[wire,crop]
+            game=None
+            for key in GAMES:
+                try:
+                    if Path(engine)==(self.root/self.profile(key)['engine']).resolve():game=key;break
+                except (OSError,ValueError,TypeError):pass
+            return {'running':fields.get('ActiveState')=='active','pid':pid,'game':game,
+                    'assistance':arg('-a','n')=='y','restarts':int(fields.get('NRestarts',0)),
+                    'pc_geometry':pc_geometry}
+        except (OSError,ValueError,subprocess.SubprocessError):
+            return {'running':False,'pid':0,'game':None,'assistance':False,'restarts':0}
+
+    def logs(self):
+        # Retain about three minutes at the maximum 1Hz fire-status rate so
+        # the once-per-minute FPS report remains available between polls.
+        try:return self.command(['journalctl','-u',UNIT,'-n','180','--no-pager','-o','cat']).splitlines()
+        except (OSError,ValueError,subprocess.SubprocessError):return []
+
+    def telemetry(self):
+        result={'cpu':None,'gpu':None,'memory':None,'temperature':None}
+        try:
+            fields=[int(x) for x in Path('/proc/stat').read_text().splitlines()[0].split()[1:8]]
+            total,idle=sum(fields),fields[3]+fields[4]
+            if self.cpu_previous and total>self.cpu_previous[0]:
+                result['cpu']=round(100*(1-(idle-self.cpu_previous[1])/(total-self.cpu_previous[0])),1)
+            self.cpu_previous=(total,idle)
+            mem={line.split(':')[0]:int(line.split()[1]) for line in Path('/proc/meminfo').read_text().splitlines()}
+            result['memory']={'used':round((mem['MemTotal']-mem['MemAvailable'])/1048576,2),
+                              'total':round(mem['MemTotal']/1048576,2)}
+            temperatures=[]
+            for zone in Path('/sys/class/thermal').glob('thermal_zone*'):
+                try:temperatures.append(int((zone/'temp').read_text())/1000)
+                except (OSError,ValueError,TypeError):pass
+            result['temperature']=max(temperatures,default=None)
+            for path in (Path('/sys/devices/platform/17000000.ga10b/load'),Path('/sys/devices/17000000.ga10b/load')):
+                if path.exists():result['gpu']=round(int(path.read_text())/10,1);break
+        except (OSError,ValueError,KeyError,TypeError):pass
+        result.update(self.gpu_sample)
+        return result
+
+    def state(self):
+        entries=[]
+        for key,(name,subtitle) in GAMES.items():
+            try:
+                p=self.profile(key)
+                variants=[]
+                for name_id in VARIANTS[key]:
+                    try:
+                        candidate=models.validate_profile(json.loads((self.root/'profiles'/f'{name_id}.json').read_text(encoding='utf-8')))
+                        size,crop,_=models.profile_geometry(candidate)
+                        variants.append({'id':name_id,'engine':candidate['engine'],'shape':candidate.get('contract',{}).get('input',{}).get('shape',[]),
+                                         'input_size':size,'crop_size':crop})
+                    except (OSError,ValueError):pass
+                entries.append({'id':key,'name':name,'subtitle':subtitle,'profile':p,'variants':variants,
+                                'ready':(self.root/p['engine']).is_file()})
+            except (OSError,ValueError):entries.append({'id':key,'name':name,'subtitle':subtitle,'profile':None,'ready':False})
+        log=self.logs()
+        starts=[index for index,line in enumerate(log) if 'AI 线程已启动' in line]
+        fps_lines=log[starts[-1]+1:] if starts else log
+        fps=[int(value) for line in fps_lines for value in re.findall(r'\[AI FPS\] (\d+)',line)]
+        identity=Path('/sys/kernel/config/usb_gadget/l4t')
+        changed=False
+        try:changed=(identity/'idVendor').read_text().strip()=='0x1532' and (identity/'idProduct').read_text().strip()=='0x0099'
+        except OSError:pass
+        service=self.service();fire_status=None;pipeline=None
+        for line in reversed(log):
+            if '[PIPELINE] ' not in line:continue
+            try:
+                value=json.loads(line.split('[PIPELINE] ',1)[1])
+                if service['running'] and value.get('pid')==service['pid']:pipeline=value;break
+            except (ValueError,TypeError):pass
+        for line in reversed(log):
+            if '[AUTO_FIRE] ' not in line:continue
+            try:
+                value=json.loads(line.split('[AUTO_FIRE] ',1)[1])
+                if service['running'] and value.get('pid')==service['pid']:fire_status=value;break
+            except (ValueError,TypeError):pass
+        recoil_status=None
+        for line in reversed(log):
+            if '[RECOIL] ' not in line:continue
+            try:
+                value=json.loads(line.split('[RECOIL] ',1)[1])
+                if service['running'] and value.get('pid')==service['pid']:recoil_status=value;break
+            except (ValueError,TypeError):pass
+        return {'games':entries,'service':service,'auto_fire':fire_status,'recoil_status':recoil_status,
+                'recoil_baselines':recoil.recoil_library.metadata(),
+                'pipeline':pipeline,'telemetry':self.telemetry(),
+                'fps':fps[-1] if fps else None,'logs':log,
+                'mouse':{'name':'Razer Basilisk V3','synapse':False,'identity_changed':changed,
+                         'detail':('USB 名称 Razer Basilisk V3 · VID/PID 1532:0099。雷蛇功能协议尚未转发，部分雷蛇驱动接口会报错，暂不代表雷云可用。' if changed else '当前为通用鼠标透传，雷云功能协议尚未转发。')}}
+
+    def save(self,game,changes):
+        p=deepcopy(self.profile(game))
+        previous_labels=set(p['labels'])
+        switching=False;candidate=None
+        allowed={'confidence','fov','delay_ms','speed','ads_speed','aim_key','control','targets','preprocess','model_variant','tracking','auto_fire','capture','recoil'}
+        if not isinstance(changes,dict) or set(changes)-allowed:raise ValueError('配置包含不可修改字段')
+        if 'model_variant' in changes:
+            variant=changes['model_variant']
+            if variant not in VARIANTS[game]:raise ValueError('不允许跨游戏选择模型')
+            candidate=models.validate_profile(json.loads((self.root/'profiles'/f'{variant}.json').read_text(encoding='utf-8')))
+            switching=p['engine']!=candidate['engine']
+            p['engine']=candidate['engine'];p['contract']=candidate['contract']
+            p['name']=candidate['name']
+            p['labels']=candidate['labels']
+            p['output_format']=candidate.get('output_format','raw')
+            p['model_source']=candidate.get('model_source',{'description':candidate['name']})
+        for key,value in changes.items():
+            if key=='recoil':p[key]=recoil.merge(p.get(key),value)
+            elif key=='capture':
+                if not isinstance(value,dict) or set(value)-{'source','pc'}:raise ValueError('采集设置包含不可修改字段')
+                if 'pc' in value and not isinstance(value['pc'],dict):raise ValueError('电脑采集参数必须是对象')
+                p['capture']={**p['capture'],**{k:v for k,v in value.items() if k!='pc'},
+                              'pc':{**p['capture'].get('pc',{}),**value.get('pc',{}),'game':game}}
+            elif key in ('control','auto_fire','tracking') and isinstance(value,dict):p[key]={**p.get(key,{}),**value}
+            elif key!='model_variant':p[key]=value
+        if candidate is not None:
+            size,crop,_=models.profile_geometry(candidate)
+            current_pc=p['capture'].get('pc',{})
+            requested_pc=changes.get('capture',{}).get('pc',{})
+            if 'crop_size' in requested_pc:crop=requested_pc['crop_size']
+            elif p['capture'].get('source')=='pc' and current_pc.get('input_size',640)==size:
+                crop=current_pc.get('crop_size',crop)
+            p['capture']['pc']={**p['capture'].get('pc',{}),'input_size':size,'crop_size':crop}
+            if size==416:
+                if changes.get('capture',{}).get('source')=='camera':raise ValueError('416模式需要电脑抓屏')
+                p['capture']['source']='pc';p['preprocess']='crop'
+        elif changes.get('capture',{}).get('source')=='camera':
+            pc=p['capture'].get('pc',{})
+            if pc.get('crop_size')==1280 and 'crop_size' not in changes['capture'].get('pc',{}):pc['crop_size']=640
+        if switching:
+            if game=='apex':
+                aliases={'enemy':'body','body':'enemy'}
+                p['targets']=[{**t,'label':aliases[t['label']]}
+                    if t['label'] not in p['labels'] and aliases.get(t['label']) in p['labels'] else t
+                    for t in p['targets']]
+            p['targets']=[t for t in p['targets'] if t['label'] in p['labels']]
+            if not p['targets']:p['targets']=deepcopy(candidate['targets'])
+            if game=='valorant' and 'head' not in previous_labels and 'head' in p['labels']:
+                heads=[t for t in candidate['targets'] if t['label']=='head']
+                if not any(t['label']=='head' for t in p['targets']):p['targets']=deepcopy(heads)+p['targets']
+            for target in candidate['targets']:
+                if target.get('ads_only') and not any(t['label']==target['label'] for t in p['targets']):
+                    p['targets'].append(deepcopy(target))
+        models.validate_profile(p)
+        if len(p['targets'])>len(p['labels']):raise ValueError('目标类别不合法')
+        for target in p['targets']:
+            if set(target)-{'label','y_percent','y_pixels','y_pixels_min_height','ads_only'}:raise ValueError('目标字段不合法')
+        owner=self.path(game).parent.stat()
+        for path,value in ((self.path(game).with_suffix('.json.bak'),self.profile(game)),(self.path(game),p)):
+            models.atomic_json(path,value)
+            if hasattr(os,'chown'):os.chown(path,owner.st_uid,owner.st_gid)
+        return p
+
+    def stop(self):
+        if self.command(['systemctl','show',UNIT,'-p','LoadState','--value']).strip()!='not-found':
+            self.command(['systemctl','stop',UNIT])
+
+    def launch(self,game,assistance):
+        p=self.profile(game)
+        if not (self.root/p['engine']).is_file():raise ValueError('模型还未准备完成')
+        self.command(['/usr/bin/python3',str(self.root/'scripts/models.py'),'check',game],timeout=30)
+        self.stop()
+        args=['systemd-run','--unit='+UNIT.removesuffix('.service'),'--collect','--property=Type=exec',
+              '--property=Restart=always','--property=RestartSec=1','--working-directory='+str(self.root),
+              '/usr/bin/stdbuf','-oL','-eL','/usr/bin/python3',str(self.root/'scripts/models.py'),
+              'run',game,'--mode','hidg']
+        if not assistance:args.append('--passthrough')
+        self.command(args)
+        time.sleep(1)
+        if not self.service()['running']:raise ValueError('启动失败，请查看运行日志')
+
+    def action(self,request):
+        if not self.lock.acquire(blocking=False):raise ValueError('另一项操作正在进行')
+        try:
+            action=request.get('action');game=request.get('game')
+            if action=='recoil_seed':
+                if game!='delta-force':raise ValueError('裸枪库仅适用于三角洲行动')
+                p=self.profile(game)
+                px=p.get('calibration',{}).get('source_px_per_count',(.5163333333333333,.5245))
+                seeded=recoil.recoil_library.seed(p.get('recoil') or recoil.defaults(),px)
+                return {'profile':self.save(game,{'recoil':seeded})}
+            if action=='recoil_fit':
+                self.profile(game)
+                return {'recoil':recoil.fit(request.get('recoil'),request.get('measurement'))}
+            if action=='save':return {'profile':self.save(game,request.get('changes'))}
+            if action in ('apply','switch','start'):
+                old=self.service()
+                previous=self.profile(game) if action=='apply' else None
+                assistance=request.get('assistance',old.get('assistance',False))
+                if type(assistance) is not bool:raise ValueError('辅助开关必须是布尔值')
+                if action=='apply':self.save(game,request.get('changes'))
+                try:self.launch(game,assistance)
+                except Exception:
+                    if previous is not None:
+                        path=self.path(game);models.atomic_json(path,previous)
+                        if hasattr(os,'chown'):
+                            owner=path.parent.stat();os.chown(path,owner.st_uid,owner.st_gid)
+                    if old.get('running') and old.get('game'):
+                        try:self.launch(old['game'],old['assistance'])
+                        except Exception:pass
+                    raise
+            elif action=='poweroff':
+                if request.get('confirm') is not True:raise ValueError('请先确认关闭 Nano')
+                # Give the HTTP acknowledgement time to reach the browser.
+                self.command(['/usr/bin/systemd-run','--unit=jetson-nano-console-poweroff',
+                              '--on-active=3s','--timer-property=AccuracySec=100ms',
+                              '/usr/bin/systemctl','--no-block','poweroff'])
+            elif action=='stop':self.stop()
+            elif action=='assistance':
+                value=request.get('enabled')
+                if type(value) is not bool:raise ValueError('辅助开关必须是布尔值')
+                service=self.service()
+                if not service['running']:raise ValueError('请先启动服务')
+                with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:sock.sendto(f'aim={int(value)}'.encode(),('127.0.0.1',47700))
+                # Persist it through a mode restart; process argv remains authoritative.
+                self.launch(service['game'],value)
+            else:raise ValueError('未知操作')
+            return {'ok':True}
+        finally:self.lock.release()

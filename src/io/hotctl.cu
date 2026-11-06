@@ -29,6 +29,15 @@ static bool num_val(const char* val, float& out) {
 }
 
 bool hotctl_apply(const char* key, const char* val) {
+    if(!strcmp(key,"response")||!strcmp(key,"i_cap")||!strcmp(key,"ff_scale")){
+        float v=0;
+        bool response=!strcmp(key,"response");
+        if(!num_val(val,v)||!std::isfinite(v)||v<0||v>1||(response&&v==0))return false;
+        auto& parameter=response?g_response_scale:!strcmp(key,"ff_scale")?g_feedforward_scale:g_integral_cap_scale;
+        parameter.store(v);
+        std::cout<<"[热参] "<<key<<"="<<v<<std::endl;
+        return true;
+    }
     if (!strcmp(key,"t")||!strcmp(key,"y")||!strcmp(key,"x")||!strcmp(key,"fov")
         ||!strcmp(key,"padthr")) {
         float v=0;
@@ -54,9 +63,9 @@ bool hotctl_apply(const char* key, const char* val) {
         return true;
     }
     if (!strcmp(key,"k")) {
-        int m=!strcmp(val,"fire")?0:!strcmp(val,"ads")?1:!strcmp(val,"both")?2:-1;
+        int m=!strcmp(val,"fire")?0:!strcmp(val,"ads")?1:!strcmp(val,"both")?2:!strcmp(val,"any")?3:-1;
         if (m>=0) { g_aim_mode.store(m); std::cout<<"[热参] k="<<val<<"\n"; return true; }
-        std::cout<<"[热参] 忽略 k="<<val<<" (须 fire/ads/both)\n";
+        std::cout<<"[热参] 忽略 k="<<val<<" (须 fire/ads/both/any)\n";
         return false;
     }
     if (!strcmp(key,"aim")||!strcmp(key,"cap_fire")

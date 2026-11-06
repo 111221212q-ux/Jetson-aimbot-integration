@@ -8,6 +8,8 @@
 #pragma once
 
 #include <chrono>
+#include "core/auto_fire.h"
+#include "core/source_fresh.h"
 
 #include "core/control.h"
 
@@ -32,4 +34,5 @@ struct EstimatorState {
 // (io/pad_output.h 的 own_motion_ledger/own_motion_scale, 随输出模式路由)。
 float estimator_step(EstimatorState& st, std::chrono::steady_clock::time_point now,
                      bool found, float best_dx, float best_dy,
-                     float l_est, float max_v);
+                     float l_est, float max_v, bool reseed=false, bool ads_only=false,
+                     const FireDetection* fire=nullptr,SourceStamp source={});
