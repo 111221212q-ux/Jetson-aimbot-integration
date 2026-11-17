@@ -16,6 +16,9 @@
 // 滤波器跨帧状态 (采集线程持有, 每帧经 estimator_step 推进)
 struct EstimatorState {
     bool filt_init=false;
+    int64_t observed_x_us=0;
+    bool last_x_valid=false;
+    float last_x=0,reverse_x=0,reverse_view_uncertainty=0,reverse_ms=0;
     float fx=0,fy=0,fvx=0,fvy=0;
     float sig2x=1,sig2y=1,csx=0,csy=0;   // CUSUM 状态 (σ 自标定, 归零重拉)
     float sig2rx=1,sig2ry=1;             // â 传感器稳健尺度 σ̂_r (清洗创新二阶矩)
@@ -35,4 +38,5 @@ struct EstimatorState {
 float estimator_step(EstimatorState& st, std::chrono::steady_clock::time_point now,
                      bool found, float best_dx, float best_dy,
                      float l_est, float max_v, bool reseed=false, bool ads_only=false,
-                     const FireDetection* fire=nullptr,SourceStamp source={});
+                     const FireDetection* fire=nullptr,SourceStamp source={},
+                     bool fast_horizontal_reversal=false,int64_t observed_x_us=0);

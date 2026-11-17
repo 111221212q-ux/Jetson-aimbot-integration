@@ -8,6 +8,127 @@ import recoil,models
 from nano_backend import Console
 
 class RecoilTests(unittest.TestCase):
+    def test_delta_shared_drop_applies_only_to_snipers_and_arms_slot_fire(self):
+        p=json.loads((ROOT/'profiles/delta-force-640.json').read_text(encoding='utf-8'))
+        c=recoil.defaults()
+        sr='18020000008'
+        c['weapons']['sr']=recoil.recoil_library.card(sr,(.5,.5))
+        c['weapons']['m700']=recoil.weapon('M700')
+        c['weapons']['m700']['ballistics']={'velocity_mps':931,'ads_ms':550}
+        c.update(active_weapon='sr',slots={'1':'sr','2':'m700'},
+                 shared_drop=dict(enabled=True,distance_m=300,body_px=0,zero_m=0,vfov_deg=30,scale=1.7))
+        p['recoil']=recoil.validate(c)
+        p['auto_fire']={'enabled':False,'observe_only':False,'min_confidence':.65}
+        args=SimpleNamespace(profile='delta-force',mode='hidg',preview=False,passthrough=False,
+                             max_frames=0,telemetry=None,collect=None,video=None,mouse=None)
+        argv=models.launch_command(p,args)
+        self.assertNotIn('--auto-fire',argv)
+        self.assertIn('--secondary-auto-fire',argv)
+        for flag,value in {'--auto-fire-mode':'live','--auto-fire-confidence':'0.65',
+                           '--ballistics-slot2':'931 0 300 0 30 1.7',
+                           '--sniper-ads-slot2':'550','--recoil-slot2':'off'}.items():
+            self.assertEqual(argv[argv.index(flag)+1],value)
+        self.assertNotIn('--sniper-ads-slot1',argv)
+        self.assertNotIn('--ballistics-slot0',argv)
+        self.assertNotIn('--ballistics-slot1',argv)
+        self.assertEqual(recoil.weapon_velocity(c['weapons']['sr']),330)
+        self.assertEqual(recoil.merge(c,{'shared_drop':{'scale':2}})['shared_drop']['distance_m'],300)
+        with self.assertRaises(ValueError):recoil.merge(c,{'shared_drop':{'velocity_mps':931}})
+        with self.assertRaises(ValueError):recoil.merge(c,{'shared_drop':{'distance_m':0}})
+
+    def test_apex_s31_library_and_burst_schedule(self):
+        library=recoil.recoil_library
+        weapons=library.metadata('apex')['weapons']
+        self.assertEqual(sum(w['available'] for w in weapons.values()),18)
+        self.assertFalse(weapons['apex-wingman-akimbo']['available'])
+        self.assertEqual(weapons['apex-wingman-akimbo']['burst']['rounds'],2)
+        for ident,group,period,first,gap in (
+            ('apex-hemlok-burst-ar',3,60000/930,0,250),
+            ('apex-nemesis-burst-ar',4,60000/1080,0,310-(310-180)/6),
+            ('apex-prowler-burst-pdw',5,60000/1260,0,230),
+            ('apex-re-45-burst',3,40,400,160),
+        ):
+            with self.subTest(weapon=ident):
+                w=library.card(ident,(.5,.5))
+                w.update(base_vertical_px=3,magazine=32)
+                c=dict(enabled=True,observe_only=False,active_weapon=ident,weapons={ident:w})
+                payload=recoil.runtime(c).split()
+                self.assertEqual(payload[:3],['NRC5','NRC1','0'])
+                self.assertEqual(payload[4:8],['32',str(group),'0','0'])
+                self.assertAlmostEqual(float(payload[3]),period)
+                pauses=list(map(float,payload[10::3]))
+                self.assertAlmostEqual(pauses[0],first)
+                self.assertEqual(pauses[1:group],[0]*(group-1))
+                self.assertAlmostEqual(pauses[group]+period,gap)
+                self.assertAlmostEqual(recoil.trajectory(c)[group+1][0],first+group*period+gap)
+                if group==4:self.assertAlmostEqual(pauses[24]+period,180)
+                w['rpm']*=.5
+                self.assertAlmostEqual(recoil._shot_timing(w)[0],2*period)
+
+    def test_sniper_ballistics_and_ads_work_with_recoil_off(self):
+        p=json.loads((ROOT/'profiles/delta-force-640.json').read_text(encoding='utf-8'))
+        c=recoil.defaults();c['weapons']['sniper']=recoil.weapon('SV-98');c['slots']={'2':'sniper'}
+        p['recoil']=recoil.validate(c)
+        args=SimpleNamespace(profile='delta-force',mode='hidg',preview=False,passthrough=False,
+                             max_frames=0,telemetry=None,collect=None,video=None,mouse=None)
+        argv=models.launch_command(p,args)
+        self.assertEqual(argv[argv.index('--sniper-ads-slot2')+1],'300')
+        self.assertNotIn('--sniper-ads-slot0',argv)
+        self.assertNotIn('--ballistics-slot2',argv)
+        self.assertNotIn('--recoil-slot1',argv)
+        self.assertEqual(argv[argv.index('--recoil-slot2')+1],'off')
+        p['recoil']=recoil.merge(c,{'weapons':{'sniper':{'ballistics':{
+            'enabled':True,'velocity_mps':800,'distance_m':300,'vfov_deg':30,'ads_ms':425}}}})
+        argv=models.launch_command(p,args)
+        self.assertEqual(argv[argv.index('--ballistics-slot2')+1],'800 0 300 0 30 1')
+        self.assertEqual(argv[argv.index('--sniper-ads-slot2')+1],'425')
+        merged=recoil.merge(p['recoil'],{'weapons':{'sniper':{'ballistics':{'ads_ms':0}}}})
+        self.assertEqual(merged['weapons']['sniper']['ballistics']['velocity_mps'],800)
+        for value in (-1,2001,300.5,True):
+            with self.assertRaises(ValueError):recoil.merge(c,{'weapons':{'sniper':{'ballistics':{'ads_ms':value}}}})
+        with self.assertRaises(ValueError):recoil.merge(c,{'weapons':{'thompson':{'ballistics':{'enabled':True}}}})
+        args.profile='cs2'
+        self.assertNotIn('--sniper-ads-slot2',models.launch_command(p,args))
+
+    def test_stored_weapon_lead_is_accepted_without_enabling_ballistics(self):
+        p=json.loads((ROOT/'profiles/delta-force-640.json').read_text(encoding='utf-8'))
+        c=recoil.defaults()
+        c['weapons']['m7']=recoil.weapon('M7')
+        c['slots']={'1':'m7','2':'thompson'}
+        patch={'velocity_mps':893,'distance_m':300,'lead_scale':.5}
+        p['recoil']=recoil.merge(c,{'weapons':{'m7':{'ballistics':patch}}})
+        args=SimpleNamespace(profile='delta-force',mode='hidg',preview=False,passthrough=False,
+                             max_frames=0,telemetry=None,collect=None,video=None,mouse=None)
+        argv=models.launch_command(p,args)
+        self.assertNotIn('--ballistics-slot1',argv)
+        self.assertEqual(argv[argv.index('--tracking-lead')+1].split()[:3],['0','0','0'])
+        self.assertNotIn('--sniper-ads-slot1',argv)
+
+    def test_weapon_slot_round_trip_and_launch(self):
+        p=json.loads((ROOT/'profiles/delta-force-640.json').read_text(encoding='utf-8'))
+        c=recoil.defaults()
+        c['weapons']['thompson']['base_vertical_px']=10
+        c['weapons']['other']=recoil.weapon('第二把枪')
+        c['weapons']['other']['base_vertical_px']=20
+        c=recoil.merge(c,{'enabled':True,'slots':{'1':'thompson','2':'other'}})
+        p['recoil']=c
+        args=SimpleNamespace(profile='delta-force',mode='hidg',preview=False,passthrough=False,
+                             max_frames=0,telemetry=None,collect=None,video=None,mouse=None)
+        argv=models.launch_command(p,args)
+        slot1=argv[argv.index('--recoil-slot1')+1]
+        slot2=argv[argv.index('--recoil-slot2')+1]
+        self.assertEqual(slot1,recoil.runtime(c))
+        self.assertNotEqual(slot1,slot2)
+        p['recoil']=recoil.merge(c,{'slots':{'2':None}})
+        self.assertEqual(p['recoil']['slots'],{'1':'thompson','2':None})
+        argv=models.launch_command(p,args)
+        self.assertNotIn('--recoil-slot1',argv)
+        self.assertNotIn('--recoil-slot2',argv)
+        for invalid in ({'3':'thompson'},{'1':'missing'},{'2':[]},False):
+            with self.assertRaises(ValueError):recoil.merge(c,{'slots':invalid})
+        args.profile='apex'
+        self.assertNotIn('--recoil-slot1',models.launch_command(p,args))
+
     def test_manual_amplitude_needs_no_measurement_history(self):
         c=recoil.defaults();c['enabled']=True;c['observe_only']=False
         w=c['weapons']['thompson'];w.update(base_vertical_px=10,base_horizontal_px=10,linked_axes=False)

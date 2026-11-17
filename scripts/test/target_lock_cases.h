@@ -47,4 +47,36 @@ template<class Check> void fast_target_cases(Check check){
     lock.select(std::vector<AimCandidate>{head(0)},0,true,300,200);
     lock.select(std::vector<AimCandidate>{head(20)},20,true,300,200);
     check(lock.select(std::vector<AimCandidate>{head(40)},40,true,300,200).index<0,"Omitting the flag preserves strict-overlap matching");
+
+    auto body=[](float x){return AimCandidate{x,16,16,30,x,16,.8f,0,0};};
+    auto supported=[](TargetLock& tracker,std::vector<AimCandidate> heads,
+                      std::vector<AimCandidate> bodies,double t){
+        const HeadSupport support{1,20,bodies};
+        return tracker.select(heads,t,true,300,200,0,0,.3f,0,2,0,0,&support);
+    };
+    lock=TargetLock{};
+    check(!supported(lock,{}, {body(0)},0).continue_prediction,"A body cannot start a head track");
+    supported(lock,{head(0)},{body(0)},0);
+    auto gap=supported(lock,{}, {body(3)},10);
+    check(gap.index<0&&gap.continue_prediction,"One matched body can support a missing head frame");
+    auto real=supported(lock,{head(6)}, {body(6)},20);
+    check(real.index==0&&!real.reseed,"A head after a supported gap preserves the estimator");
+    check(supported(lock,{}, {body(9)},30).continue_prediction&&
+          !supported(lock,{}, {body(12)},40).continue_prediction,"Two consecutive missing heads expire");
+    check(supported(lock,{head(15)},{body(15)},50).reseed,"A full dropout still requires a reseed");
+    lock=TargetLock{};
+    supported(lock,{head(0)},{body(0)},0);
+    check(!supported(lock,{}, {body(-1),body(3)},10).continue_prediction,"Ambiguous body matches expire");
+    lock=TargetLock{};
+    supported(lock,{head(0)},{body(0),body(1)},0);
+    check(!supported(lock,{}, {body(3)},10).continue_prediction,"An ambiguous original pair cannot support a gap");
+    lock=TargetLock{};
+    supported(lock,{head(0)},{body(0)},0);
+    check(!supported(lock,{}, {body(50)},10).continue_prediction,"A passing body does not support another head");
+    lock=TargetLock{};
+    supported(lock,{head(0)},{body(0)},0);
+    check(!supported(lock,{}, {body(7)},25).continue_prediction,"Late body detections cannot extend a head track");
+    lock=TargetLock{};
+    supported(lock,{head(0),head(50)},{body(0),body(50)},0);
+    check(!supported(lock,{}, {body(3)},10).continue_prediction,"The fallback is disabled after observing multiple heads");
 }

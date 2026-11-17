@@ -7,17 +7,22 @@ from pathlib import Path
 
 DATA=Path(__file__).resolve().parents[1]/'data/recoil/delta-force.json'
 
-@lru_cache(maxsize=1)
-def library():
-    data=json.loads(DATA.read_text(encoding='utf-8'))
+@lru_cache(maxsize=2)
+def library(game='delta-force'):
+    path=DATA.with_name('apex.json') if game=='apex' else DATA
+    data=json.loads(path.read_text(encoding='utf-8'))
     if data.get('schema')!=1 or not data.get('weapons'):
         raise ValueError('裸枪曲线库格式不正确')
     return data
 
+def baseline_game(ident):
+    return 'apex' if isinstance(ident,str) and ident.startswith('apex-') else 'delta-force'
+
 def baseline(ident):
-    if not isinstance(ident,str) or ident not in library()['weapons']:
+    weapons=library(baseline_game(ident))['weapons']
+    if not isinstance(ident,str) or ident not in weapons:
         raise ValueError('未找到对应的裸枪曲线')
-    return library()['weapons'][ident]
+    return weapons[ident]
 
 def increments(pattern,rounds,single=False):
     """Match the source calculator's shared initial length and vertical-first loop."""
@@ -72,22 +77,44 @@ def curves(ident,rounds):
     scale=unit(ident)
     return tuple(x/scale for x,y in points),tuple(y/scale for x,y in points)
 
-@lru_cache(maxsize=1)
-def metadata():
-    return {'source':deepcopy(library()['source']), 'weapons':{
+@lru_cache(maxsize=2)
+def metadata(game='delta-force'):
+    data=library(game)
+    return {'source':deepcopy(data['source']), 'weapons':{
         ident:{'name':b['name'],'rpm':b['rpm'],'magazine':b['magazine'],
                'fire_modes':b['fire_modes'],
+               **({'ballistics':deepcopy(b['ballistics'])} if 'ballistics' in b else {}),
+               **({'velocity_mps':b['velocity_mps']} if 'velocity_mps' in b else {}),
+               **({'burst':deepcopy(b['burst'])} if 'burst' in b else {}),
                'available':any(x or y for x,y in increments(b['pattern'],500,b['fire_modes']==['Single']))}
-        for ident,b in library()['weapons'].items()}}
+        for ident,b in data['weapons'].items()}}
 
 def card(ident,px):
     b=baseline(ident)
-    return dict(name=b['name'],rpm=b['rpm'],magazine=b['magazine'],
+    result=dict(name=b['name'],rpm=b['rpm'],magazine=b['magazine'],
         vertical_multiplier=1,horizontal_multiplier=1,stability_multiplier=1,
         base_vertical_px=0,base_horizontal_px=0,px_per_count_x=px[0],px_per_count_y=px[1],
         gain_x=1,gain_y=1,vertical_curve=[],horizontal_curve=[],tests=[],
         baseline_id=ident,linked_axes=True,
         curve_reference={'vertical_multiplier':1,'horizontal_multiplier':1})
+    if 'ballistics' in b:
+        data=b['ballistics']
+        result['ballistics']=dict(enabled=False,velocity_mps=data['velocity_mps'],zero_m=data['zero_m'] or 0,
+                                  distance_m=0,body_px=0,vfov_deg=0,
+                                  scale=1 if data['gravity_scale'] is None else data['gravity_scale'])
+    return result
+
+def seed_apex(current,px,limit=None):
+    weapons=library('apex')['weapons']
+    result=deepcopy(current) if current else dict(enabled=False,observe_only=True,
+        active_weapon=next(iter(weapons)),weapons={})
+    saved=result['weapons']
+    known={w.get('baseline_id') for w in saved.values()}
+    for ident in weapons:
+        if limit is not None and len(saved)>=limit:break
+        if ident in known or ident in saved:continue
+        saved[ident]=card(ident,px)
+    return result
 
 def seed(current,px):
     """Add missing cards, preserving configured curves, tests, selection and switches."""

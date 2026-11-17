@@ -99,12 +99,78 @@ class Profiles(unittest.TestCase):
         self.assertNotIn('--auto-fire-classes',command)
         self.assertNotIn('--auto-fire-body-class',command)
 
+    def test_cs2_side_button_factions_follow_model_label_order(self):
+        self.args.mode='hidg'
+        self.args.profile='cs2'
+        self.profile['labels']=['none','ct_body','ct_head','t_body','t_head']
+        self.profile['targets']=[{'label':'t_head','y_percent':50},
+                                 {'label':'t_body','y_percent':65,'ads_only':True}]
+        self.profile['tracking']={'middle_hip_toggle':True}
+        command=models.launch_command(models.validate_profile(self.profile),self.args)
+        def flag(name):
+            return command[command.index(name)+1]
+        self.assertEqual(flag('--cs2-factions'),'2 1 4 3')
+        self.assertEqual(flag('-c'),'4,3,2,1')
+        self.assertEqual(flag('--target-offsets'),'50,65,50,65')
+        self.assertEqual(flag('--ads-classes'),'3,1')
+        self.assertEqual(flag('--auto-fire-classes'),'1,2,3,4')
+        self.profile['auto_fire']={'enabled':True}
+        command=models.launch_command(models.validate_profile(self.profile),self.args)
+        self.assertEqual(flag('--auto-fire-burst'),'100 400 1 2')
+        self.profile['auto_fire']['burst_wait_ms']=550
+        command=models.launch_command(models.validate_profile(self.profile),self.args)
+        self.assertEqual(flag('--auto-fire-burst'),'100 550 1 2')
+        self.profile['targets'].insert(0,{'label':'ct_body','y_percent':55})
+        command=models.launch_command(models.validate_profile(self.profile),self.args)
+        self.assertEqual(flag('-c'),'1,4,3')
+        self.assertEqual(flag('--target-offsets'),'55,50,65')
+        self.args.mode='sim'
+        command=models.launch_command(self.profile,self.args)
+        self.assertNotIn('--cs2-factions',command)
+        self.assertNotIn('--auto-fire-burst',command)
+
     def test_fast_association_is_explicit_and_boolean(self):
         self.assertNotIn('--fast-association',models.launch_command(self.profile,self.args))
         self.profile['tracking']={'fast_association':True}
         self.assertIn('--fast-association',models.launch_command(models.validate_profile(self.profile),self.args))
         for invalid in ('yes',1,None):
             self.profile['tracking']={'fast_association':invalid}
+            with self.assertRaises(ValueError):models.validate_profile(self.profile)
+
+    def test_size_based_lead_belongs_to_tracking_and_uses_model_labels(self):
+        self.profile['labels']=['head','body']
+        self.profile['targets']=[{'label':'head','y_percent':50}]
+        self.profile['tracking']={'lead_body_ms':60,'lead_head_ms':40,'lead_max_ms':150}
+        self.args.profile='delta-force'
+        self.args.mode='hidg'
+        command=models.launch_command(models.validate_profile(self.profile),self.args)
+        self.assertEqual(command[command.index('--tracking-lead')+1],'60 40 150 1 0')
+        self.assertNotIn('--ballistics-slot0',command)
+        self.profile['tracking']['lead_max_ms']=0
+        command=models.launch_command(self.profile,self.args)
+        self.assertEqual(command[command.index('--tracking-lead')+1],'60 40 0 1 0')
+        for invalid in (-1,1001,True):
+            self.profile['tracking']['lead_max_ms']=invalid
+            with self.assertRaises(ValueError):models.validate_profile(self.profile)
+
+    def test_lead_classes_and_valorant_click_bursts(self):
+        self.profile['labels']=['ct_head','ct_body','t_head','t_body']
+        self.profile['targets']=[{'label':'t_head','y_percent':50}]
+        self.profile['tracking']={'lead_body_ms':60,'lead_head_ms':40,'lead_max_ms':150}
+        self.args.mode='hidg'
+        self.args.profile='cs2'
+        cmd=models.launch_command(models.validate_profile(self.profile),self.args)
+        self.assertEqual(cmd[cmd.index('--tracking-lead')+1],'60 40 150 1 0 3 2')
+        self.assertNotIn('--auto-fire-burst',cmd)
+        self.profile['labels']=['body','orb']
+        self.profile['targets']=[{'label':'body','y_percent':50}]
+        self.profile['auto_fire']={'enabled':True,'burst_wait_ms':400}
+        self.args.profile='valorant'
+        cmd=models.launch_command(models.validate_profile(self.profile),self.args)
+        self.assertEqual(cmd[cmd.index('--tracking-lead')+1],'60 0 150 0 -1')
+        self.assertEqual(cmd[cmd.index('--auto-fire-burst')+1],'100 400')
+        for invalid in (-1,5001,True,30.5):
+            self.profile['auto_fire']['burst_wait_ms']=invalid
             with self.assertRaises(ValueError):models.validate_profile(self.profile)
 
     def test_middle_hip_toggle_uses_enemy_classes_without_auto_fire(self):
@@ -277,11 +343,17 @@ class Profiles(unittest.TestCase):
         self.assertEqual(command[command.index("--response")+1],"0.8")
         self.assertEqual(command[command.index("--i-cap")+1],"0.5")
         self.assertEqual(command[command.index("--ff-scale")+1],"0.25")
-        for key,value in (("response_scale",0),("response_scale",float("nan")),
-                          ("integral_cap_scale",-1),("integral_cap_scale",1.1),
-                          ("feedforward_scale",float("nan")),("feedforward_scale",1.1)):
-            self.profile["control"]={"response_scale":.8,"integral_cap_scale":.5,key:value}
-            with self.assertRaises(ValueError):models.validate_profile(self.profile)
+        for key, flag, _ in models.CONTROL_SCALES:
+            with self.subTest(key=key):
+                self.profile["control"]={key:3,"hip_"+key:1.234}
+                command=models.launch_command(models.validate_profile(self.profile),self.args)
+                self.assertEqual(command[command.index("--"+flag)+1],"3")
+                self.assertEqual(command[command.index("--hip-"+flag)+1],"1.234")
+                for value in (-1,3.001,float("nan"),float("inf"),True):
+                    self.profile["control"]={"hip_"+key:value}
+                    with self.assertRaises(ValueError):models.validate_profile(self.profile)
+        self.profile["control"]={"response_scale":0}
+        with self.assertRaises(ValueError):models.validate_profile(self.profile)
 
 
 if __name__ == "__main__":

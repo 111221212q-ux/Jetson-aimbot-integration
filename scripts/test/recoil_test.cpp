@@ -1,9 +1,29 @@
 #include "core/recoil.h"
 #include "io/tagged_hid_motion.h"
+#include "io/weapon_slots.h"
 #include <cassert>
 #include <iostream>
 #include <random>
 int main(){
+    const auto at=[](int ms){return std::chrono::steady_clock::time_point{}+std::chrono::milliseconds(ms);};
+    for(int primary:{0,1}){
+        WeaponSlotSelection selection(primary);
+        assert(selection.active()==primary&&!selection.waiting(true));
+        assert(!selection.update(true,false,at(1))); // Both side buttons or assistance off.
+        assert(!selection.update(true,true,at(2)));  // A held button cannot create another edge.
+        assert(!selection.update(false,true,at(3)));
+        assert(selection.update(true,true,at(4))&&selection.active()==2&&selection.waiting(true));
+        assert(!selection.waiting(false)&&!selection.waiting(true));
+        assert(!selection.update(true,true,at(20003))&&selection.active()==2);
+        assert(selection.update(true,true,at(20004))&&selection.active()==primary&&selection.waiting(true));
+        assert(!selection.update(false,true,at(20005)));
+        assert(selection.update(true,true,at(20006)));
+        assert(!selection.update(false,true,at(21000)));
+        assert(!selection.update(true,true,at(39000))&&selection.active()==2);
+        assert(!selection.update(false,true,at(39001)));
+        assert(!selection.update(false,true,at(58999))&&selection.active()==2);
+        assert(selection.update(false,true,at(59000))&&selection.active()==primary);
+    }
     auto c=RecoilConfig::parse("NRC1 0 100 3 0 0 -1 3 -2 6 -3 9");
     Recoil machine;int x=0,y=0;
     for(int t=0;t<=300;++t){auto d=machine.step(c,t,true,true,true);x+=d.dx;y+=d.dy;}
@@ -100,10 +120,40 @@ int main(){
     for(bool physical:{false,true})for(bool requested:{false,true})for(bool accepted:{false,true})
         assert(recoil_firing(physical,requested,accepted)==(physical||(requested&&accepted)));
     assert(!recoil_firing(false,true,false));assert(!recoil_firing(false,false,true));
+    const auto grouped=RecoilConfig::parse(
+        "NRC5 NRC1 0 40 7 3 0 0 0 40 100 0 80 0 0 120 0 0 160 120 0 200 0 0 240 0 0 280 120");
+    for(int released_at:{1,101,0,330,900}){
+        Recoil burst;
+        int total=0;
+        for(int t=0;t<=1000;++t){
+            d=burst.step(grouped,t,true,true,t<released_at);
+            total+=d.dy;
+            if(t<100||(t>220&&t<=340)||(t>460&&t<=580))assert(!d.dy);
+        }
+        assert(total==(released_at<=100?0:released_at<340?120:280));
+    }
+    Recoil repress;
+    int total=0;
+    for(int t=0;t<500;++t){
+        d=repress.step(grouped,t,true,true,t<=110||(t>=300&&t<360));
+        total+=d.dy;
+        if(t>220&&t<=340)assert(!d.dy);
+    }
+    assert(total==240);
+    Recoil lost_ads;
+    for(int t=0;t<200;++t){
+        d=lost_ads.step(grouped,t,true,t!=115,true);
+        if(t>=115)assert(!d.active&&!d.dy);
+    }
+    lost_ads.step(grouped,200,true,true,false);
+    assert(lost_ads.step(grouped,201,true,true,true).round==0);
     for(auto text:{"NRC1 0 0 1 0 0 1 1","NRC1 2 100 1 0 0 1 1","NRC1 0 100 1 1 0 1 1",
                   "NRC1 0 100 1 0 0 nan 1","NRC1 0 100 1 0 0 1 1 junk","NRC1 0 100 501",
                   "NRC4 0 100 1 .5 .5 -1 0 0 -4 8","NRC4 0 100 1 .5 .5 101 0 0 -4 8",
-                  "NRC4 0 100 1 .5 .5 nan 0 0 -4 8"}){
+                  "NRC4 0 100 1 .5 .5 nan 0 0 -4 8",
+                  "NRC5 NRC1 0 40 2 1 0 0 0 20 0 0 40 0",
+                  "NRC5 NRC1 0 40 2 3 0 0 0 20 0 0 40 100",
+                  "NRC5 NRC1 0 40 2 3 0 0 0 20 -1 0 40 0"}){
         bool failed=false;try{RecoilConfig::parse(text);}catch(const std::invalid_argument&){failed=true;}assert(failed);
     }
     std::mt19937 random(123);

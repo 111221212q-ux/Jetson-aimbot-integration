@@ -6,6 +6,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 import urllib.error
 import urllib.request
 
@@ -17,6 +18,110 @@ from http.server import ThreadingHTTPServer
 
 
 class ConsoleTests(unittest.TestCase):
+    def test_apex_presets_seed_and_route_only_the_selected_weapon(self):
+        from types import SimpleNamespace
+        import models
+        initial=json.loads((ROOT/'profiles/apex.json').read_text(encoding='utf-8'))
+        initial.pop('recoil',None)
+        (self.root/'profiles/apex.json').write_text(json.dumps(initial),encoding='utf-8')
+        profile=self.console.profile('apex')
+        config=profile['recoil']
+        self.assertEqual(len(config['weapons']),31)
+        self.assertEqual(config['active_weapon'],'apex-r-301')
+        args=SimpleNamespace(profile='apex',mode='hidg',preview=False,passthrough=False,
+                             max_frames=0,telemetry=None,collect=None,video=None,mouse=None)
+        self.assertNotIn('--ballistics-slot0',models.launch_command(profile,args))
+        request={'action':'recoil_curve_defaults','game':'apex','baseline_id':'apex-volt','magazine':28}
+        curve=self.console.action(request)['curves']['vertical']
+        self.assertAlmostEqual(curve[27],curve[15])
+        self.assertLess(min(curve),0)
+        with self.assertRaises(ValueError):self.console.action({**request,'game':'delta-force'})
+        weapon=config['weapons']['apex-r-301']
+        config['enabled']=True
+        weapon.update(base_vertical_px=3,vertical_curve=[-1]+[1]*(weapon['magazine']-1))
+        weapon['ballistics'].update(enabled=True,distance_m=100,vfov_deg=30)
+        profile=self.console.save('apex',{'recoil':config})
+        for labels in (['body','teammate'],['teammate','enemy','head']):
+            with self.subTest(labels=labels):
+                profile['labels']=labels
+                profile['targets']=[{'label':labels[0 if labels[0]=='body' else 1],'y_percent':50}]
+                argv=models.launch_command(profile,args)
+                self.assertEqual(argv[argv.index('--ballistics-body-class')+1],str(0 if labels[0]=='body' else 1))
+                self.assertEqual(argv[argv.index('--ballistics-slot0')+1],'737 50 100 0 30 1.3')
+                self.assertIn('--recoil-data',argv)
+                self.assertNotIn('--sniper-ads-slot0',argv)
+        self.assertEqual(self.console.action({'action':'recoil_seed','game':'apex'})['profile']['recoil'],config)
+
+    def test_apex_weapon_speed_scales_lead_and_preserves_an_older_profile(self):
+        from types import SimpleNamespace
+        import models
+        import recoil
+        path=self.root/'profiles/apex.json'
+        old=json.loads((ROOT/'profiles/apex.json').read_text(encoding='utf-8'))
+        saved=recoil.recoil_library.card('apex-flatline',(.6,.7))
+        saved['ballistics']['velocity_mps']=600
+        old['recoil']={'enabled':False,'observe_only':True,'active_weapon':'my-flatline',
+                       'weapons':{'my-flatline':saved}}
+        old['tracking']={'lead_body_ms':104,'lead_max_ms':300}
+        path.write_text(json.dumps(old),encoding='utf-8')
+        original=path.read_bytes()
+        profile=self.console.profile('apex')
+        self.assertEqual(profile['recoil']['weapons']['my-flatline'],saved)
+        self.assertEqual(len(profile['recoil']['weapons']),31)
+        self.assertEqual(path.read_bytes(),original)
+        args=SimpleNamespace(profile='apex',mode='hidg',preview=False,passthrough=False,
+                             max_frames=0,telemetry=None,collect=None,video=None,mouse=None)
+        for ident,velocity in (('my-flatline',600),('apex-r-301',737),('apex-bocek-compound-bow',254)):
+            with self.subTest(weapon=ident):
+                profile['recoil']['active_weapon']=ident
+                argv=models.launch_command(profile,args)
+                lead=argv[argv.index('--tracking-lead')+1].split()
+                self.assertAlmostEqual(float(lead[0]),104*610/velocity)
+                self.assertEqual(lead[1:],['0','300','0','-1'])
+                self.assertNotIn('--ballistics-slot0',argv)
+
+    def test_recoil_curve_defaults_use_runtime_weights(self):
+        import recoil
+        before=self.console.path('delta-force').read_bytes()
+        ident=next(iter(recoil.recoil_library.library()['weapons']))
+        request={'action':'recoil_curve_defaults','game':'delta-force','baseline_id':ident,'magazine':43}
+        actual=self.console.action(request)['curves']
+        for axis in ('vertical','horizontal'):
+            self.assertEqual(actual[axis],recoil.weights({'baseline_id':ident,'magazine':43},axis))
+        self.assertEqual(self.console.path('delta-force').read_bytes(),before)
+        self.assertEqual(self.console.action({**request,'baseline_id':None,'magazine':3})['curves'],
+                         {'vertical':[1.0]*3,'horizontal':[1.0]*3})
+        for changes in ({'magazine':True},{'magazine':501},{'baseline_id':'missing'},{'game':'valorant'}):
+            with self.assertRaises(ValueError):self.console.action({**request,**changes})
+
+    def test_delta_auto_flash_save_and_launch(self):
+        from types import SimpleNamespace
+        import models
+        before=self.console.profile('delta-force')
+        profile=self.console.save('delta-force',{'auto_flash':{'enabled':True}})
+        profile=self.console.save('delta-force',{'auto_flash':{'min_height_px':180}})
+        self.assertEqual(profile['auto_flash'],{'enabled':True,'min_height_px':180})
+        self.assertEqual({k:v for k,v in profile.items() if k!='auto_flash'},before)
+        for value in (0,2161,True,150.5):
+            with self.assertRaises(ValueError):self.console.save('delta-force',{'auto_flash':{'min_height_px':value}})
+        shutil.copyfile(ROOT/'profiles/cs2.json',self.root/'profiles/cs2.json')
+        with self.assertRaises(ValueError):self.console.save('cs2',{'auto_flash':{'enabled':True}})
+        args=SimpleNamespace(profile='delta-force',mode='hidg',preview=False,passthrough=False,
+                             max_frames=0,telemetry=None,collect=None,video=None,mouse=None)
+        argv=models.launch_command(profile,args)
+        self.assertEqual(argv[argv.index('--auto-flash-height')+1],'180')
+        self.assertEqual(argv[argv.index('--auto-flash-frames')+1],'2')
+        for value in (0,11,True,2.5):
+            with self.assertRaises(ValueError):self.console.save('delta-force',{'auto_flash':{'confirm_frames':value}})
+        profile=self.console.save('delta-force',{'auto_flash':{'confirm_frames':1}})
+        self.assertEqual(profile['auto_flash'],{'enabled':True,'min_height_px':180,'confirm_frames':1})
+        argv=models.launch_command(profile,args)
+        self.assertEqual(argv[argv.index('--auto-flash-frames')+1],'1')
+        self.assertIn('--auto-fire-classes',argv)
+        self.assertNotIn('--auto-fire',argv)
+        args.mode='sim'
+        self.assertNotIn('--auto-flash-height',models.launch_command(profile,args))
+
     def test_partial_form_edit_preserves_concurrent_calibration(self):
         self.console.save('delta-force',{'delay_ms':55.3})
         value=self.console.save('delta-force',{'control':{'integral_cap_scale':.1}})
@@ -94,9 +199,14 @@ class ConsoleTests(unittest.TestCase):
         self.assertEqual(got['output_format'],'raw')
 
     def test_partial_control_save_preserves_hip_preferences(self):
-        self.console.save('delta-force',{'control':{'hip_response_scale':.35}})
-        result=self.console.save('delta-force',{'control':{'response_scale':.7}})
+        self.console.save('delta-force',{'control':{'hip_response_scale':.35,'hip_p_scale':1.275}})
+        result=self.console.save('delta-force',{'control':{'response_scale':1.725,'p_scale':3,'i_scale':0,'d_scale':.035}})
         self.assertEqual(result['control']['hip_response_scale'],.35)
+        self.assertEqual(result['control']['hip_p_scale'],1.275)
+        self.assertEqual(result['control']['p_scale'],3)
+        self.assertEqual(result['control']['d_scale'],.035)
+        with self.assertRaises(ValueError):
+            self.console.save('delta-force',{'control':{'d_scale':3.001}})
 
     def test_valorant_body_only_model_and_head_capable_rollback(self):
         legacy=ROOT/'profiles/valorant-legacy640.json'
@@ -179,13 +289,31 @@ class ConsoleTests(unittest.TestCase):
         self.assertEqual(after['targets'],before['targets'])
 
     def test_model_contract_cannot_be_injected(self):
-        for change in ({'engine':'/etc/shadow'},{'contract':{}},{'fov':float('nan')},{'fov':1001}):
+        for change in ({'engine':'/etc/shadow'},{'contract':{}},{'fov':float('nan')},{'fov':2001}):
             with self.assertRaises(ValueError):self.console.save('delta-force',change)
+        self.assertEqual(self.console.save('delta-force',{'fov':2000})['fov'],2000)
 
     def test_paths_and_actions_are_allowlisted(self):
         for game in ('../delta-force','delta-force-1024','/etc/passwd'):
             with self.assertRaises(ValueError):self.console.profile(game)
         with self.assertRaises(ValueError):self.console.action({'action':'exec','command':'whoami'})
+
+    def test_fan_action_only_applies_available_modes_and_requires_readback(self):
+        status={'profiles':['quiet','cool'],'profile':'cool','rpm':4300}
+        with patch('nano_fan.available_profiles',return_value=status['profiles']), \
+                patch('nano_fan.fan_state',return_value=status), \
+                patch.object(self.console,'command') as command:
+            for mode in ('manual','full','cool; reboot',None,{}):
+                with self.assertRaises(ValueError):
+                    self.console.action({'action':'fan_profile','mode':mode})
+            command.assert_not_called()
+            self.assertEqual(self.console.action({'action':'fan_profile','mode':'cool'}),{'ok':True,'fan':status})
+            argv=command.call_args.args[0]
+            self.assertEqual(argv[0],sys.executable)
+            self.assertEqual(Path(argv[1]).name,'nano_fan.py')
+            self.assertEqual(argv[2:],['cool'])
+            with self.assertRaises(ValueError):
+                self.console.action({'action':'fan_profile','mode':'quiet'})
 
     def test_concurrent_mutations_rejected(self):
         self.console.lock.acquire()

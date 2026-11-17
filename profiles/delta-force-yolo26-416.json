@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "name": "三角洲 YOLO26m 416 · 932范围",
-  "engine": "engine/delta-force-yolo26-416-77d91a956e0c789b.engine",
+  "name": "Delta Force YOLO26m 416 OPT5",
+  "engine": "engine/delta-force-yolo26-416-opt5-215b49434f0fe07d.engine",
   "labels": [
     "body",
     "head",
@@ -61,7 +61,7 @@
     }
   },
   "contract": {
-    "sha256": "77d91a956e0c789bb6ea4682f3f85e35950dda81dab841625f4f149c24fc0bb7",
+    "sha256": "215b49434f0fe07d21843b996dd2987b0d27b9e321a902031490276699ee8647",
     "tensorrt": "10.3.0",
     "input": {
       "name": "images",
@@ -119,7 +119,7 @@
   },
   "output_format": "end2end",
   "model_source": {
-    "description": "YOLO26m 416 · 中央932×932等比缩放到416×416 · 缩放后无损直传",
+    "description": "YOLO26m 416 · 中央932×932等比缩放到416×416 · 缩放后无损直传 (TensorRT optimization level 5)",
     "archive_sha256": "47510977cda5bb684f785f51d96aab6a61aa0a1db223dc5893527b36912baa0b",
     "onnx_sha256": "52a03bae6e524d70d4b1ef242836c214462454a0f6c1f67243a4345855b9d88b",
     "provenance": "User supplied ZIP; original author and training quality unverified"

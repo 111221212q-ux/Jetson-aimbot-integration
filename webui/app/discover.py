@@ -41,7 +41,7 @@ PARAM_DEFS = {
     "pad_dump":        dict(kind="bool",  default=False),
     "aim_key":         dict(kind="enum",  choices=("fire", "ads", "both"), default="both"),
     "aim_enabled":     dict(kind="bool",  default=True),
-    "fov":             dict(kind="float", lo=10.0, hi=1000.0, default=150.0),
+    "fov":             dict(kind="float", lo=10.0, hi=2000.0, default=150.0),
     "preview":         dict(kind="bool",  default=False),
     "capture_enabled": dict(kind="bool",  default=False),
     "cap_fire":        dict(kind="bool",  default=True),

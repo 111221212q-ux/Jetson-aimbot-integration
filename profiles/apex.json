@@ -11,20 +11,22 @@
   "targets": [
     {
       "label": "body",
-      "y_percent": 80
+      "y_percent": 70,
+      "y_pixels": 8,
+      "y_pixels_min_height": 50
     }
   ],
   "preprocess": "crop",
-  "confidence": 0.35,
-  "fov": 300,
-  "delay_ms": 60,
+  "confidence": 0.5,
+  "fov": 1000,
+  "delay_ms": 31.7,
   "speed": [
-    100,
-    100
+    190,
+    200
   ],
   "ads_speed": [
-    100,
-    100
+    208,
+    202
   ],
   "capture": {
     "device": "/dev/video0",
@@ -70,11 +72,12 @@
     },
     "output_format": "end2end"
   },
-  "aim_key": "any",
+  "aim_key": "both",
   "control": {
     "response_scale": 0.7,
-    "integral_cap_scale": 0.1,
-    "feedforward_scale": 0.25
+    "integral_cap_scale": 0.3,
+    "feedforward_scale": 0.25,
+    "hip_integral_cap_scale": 0.2
   },
   "model_source": {
     "description": "APEX · YOLO26m · 416 · 敌人/队友/倒地/fake；默认仅选择敌人",
@@ -89,5 +92,1098 @@
     "original_names": "{0: 'di', 1: 'wo', 2: 'daodi', 3: 'fake'}",
     "verification": "Nano FP16 conversion/contract and numerical fixture checks; no labeled gameplay accuracy evaluation."
   },
-  "output_format": "end2end"
+  "output_format": "end2end",
+  "tracking": {
+    "middle_hip_toggle": false,
+    "fast_association": true,
+    "lead_body_ms": 104,
+    "lead_head_ms": 104,
+    "lead_max_ms": 300
+  },
+  "auto_fire": {
+    "body_scale": 3,
+    "confirm_frames": 1,
+    "enabled": true,
+    "observe_only": false,
+    "allow_ai": true,
+    "hip_enabled": false
+  },
+  "calibration": {
+    "scene": "APEX 靶场 · PC 932→416 · 按住右键开镜",
+    "engine": "engine/apex-yolo26m-416-f67be83155e0a5e7.engine",
+    "source": "pc",
+    "input": [
+      416,
+      416
+    ],
+    "native_roi_size": 932,
+    "coordinate_scale": 1.3333333333333333,
+    "ads": {
+      "channel_delay_ms": 20.7,
+      "channel_mad_ms": 3.6,
+      "channel_readings": 8,
+      "sample_interval_ms": 7.01,
+      "processing_ms_estimate": 10.9636,
+      "processing_windows": 9,
+      "operating_delay_ms_estimate": 31.7,
+      "source_px_per_count": [
+        0.641,
+        0.6605000000000001
+      ],
+      "controller_px_per_count": [
+        0.48075,
+        0.49537500000000007
+      ],
+      "speed": [
+        208,
+        202
+      ],
+      "inlier_segments": {
+        "X": 4,
+        "Y": 3
+      },
+      "per_axis_segments": {
+        "X": 4,
+        "Y": 4
+      }
+    },
+    "hip": {
+      "channel_delay_ms": 18.5,
+      "channel_mad_ms": 1.8,
+      "channel_readings": 8,
+      "sample_interval_ms": 6.84,
+      "processing_ms_estimate": 10.967,
+      "processing_windows": 4,
+      "operating_delay_ms_estimate": 29.5,
+      "source_px_per_count": [
+        0.7023333333333333,
+        0.668
+      ],
+      "controller_px_per_count": [
+        0.5267499999999999,
+        0.5010000000000001
+      ],
+      "speed": [
+        190,
+        200
+      ],
+      "inlier_segments": {
+        "X": 4,
+        "Y": 4
+      },
+      "per_axis_segments": {
+        "X": 4,
+        "Y": 4
+      }
+    },
+    "ads_speed": [
+      208,
+      202
+    ],
+    "speed": [
+      190,
+      200
+    ],
+    "delay_ms": 31.7,
+    "measurement": "Channel measured while inference is paused. Operating estimate adds normal processing P50. The shared delay uses the larger of the two estimates."
+  },
+  "recoil": {
+    "enabled": false,
+    "observe_only": false,
+    "active_weapon": "apex-nemesis-burst-ar",
+    "weapons": {
+      "apex-r-301": {
+        "name": "R-301 卡宾枪",
+        "rpm": 810.0,
+        "magazine": 21,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 10,
+        "base_horizontal_px": 10,
+        "px_per_count_x": 0.641,
+        "px_per_count_y": 0.6605000000000001,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "apex-r-301",
+        "linked_axes": false,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "enabled": true,
+          "velocity_mps": 737,
+          "zero_m": 50,
+          "distance_m": 100,
+          "body_px": 0,
+          "vfov_deg": 1,
+          "scale": 1.3
+        }
+      },
+      "apex-flatline": {
+        "name": "VK-47 平行步枪",
+        "rpm": 600.0,
+        "magazine": 30,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 10,
+        "base_horizontal_px": 10,
+        "px_per_count_x": 0.641,
+        "px_per_count_y": 0.6605000000000001,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "apex-flatline",
+        "linked_axes": false,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "enabled": true,
+          "velocity_mps": 610,
+          "zero_m": 50,
+          "distance_m": 100,
+          "body_px": 0,
+          "vfov_deg": 40,
+          "scale": 3
+        }
+      },
+      "apex-r-99": {
+        "name": "R-99 冲锋枪",
+        "rpm": 1080.0,
+        "magazine": 18,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.641,
+        "px_per_count_y": 0.6605000000000001,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "apex-r-99",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "enabled": false,
+          "velocity_mps": 483,
+          "zero_m": 35,
+          "distance_m": 0,
+          "body_px": 0,
+          "vfov_deg": 0,
+          "scale": 1.2
+        }
+      },
+      "apex-volt": {
+        "name": "Volt 电能冲锋枪",
+        "rpm": 720.0,
+        "magazine": 20,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.641,
+        "px_per_count_y": 0.6605000000000001,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "apex-volt",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "enabled": false,
+          "velocity_mps": 508,
+          "zero_m": 35,
+          "distance_m": 0,
+          "body_px": 0,
+          "vfov_deg": 0,
+          "scale": 1.05
+        }
+      },
+      "apex-sentinel": {
+        "name": "哨兵 Sentinel",
+        "rpm": 37.5,
+        "magazine": 4,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.641,
+        "px_per_count_y": 0.6605000000000001,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "apex-sentinel",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "enabled": false,
+          "velocity_mps": 787,
+          "zero_m": 50,
+          "distance_m": 0,
+          "body_px": 0,
+          "vfov_deg": 0,
+          "scale": 1.4
+        }
+      },
+      "apex-longbow-dmr": {
+        "name": "长弓 Longbow",
+        "rpm": 78.0,
+        "magazine": 6,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.641,
+        "px_per_count_y": 0.6605000000000001,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "apex-longbow-dmr",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "enabled": false,
+          "velocity_mps": 787,
+          "zero_m": 50,
+          "distance_m": 0,
+          "body_px": 0,
+          "vfov_deg": 0,
+          "scale": 1.3
+        }
+      },
+      "apex-kraber": {
+        "name": "克雷贝尔 Kraber",
+        "rpm": 37.5,
+        "magazine": 4,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.641,
+        "px_per_count_y": 0.6605000000000001,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "apex-kraber",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "enabled": false,
+          "velocity_mps": 749,
+          "zero_m": 50,
+          "distance_m": 0,
+          "body_px": 0,
+          "vfov_deg": 0,
+          "scale": 1.4
+        }
+      },
+      "apex-charge-rifle": {
+        "name": "充能步枪 Charge Rifle",
+        "rpm": 78.0,
+        "magazine": 6,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.641,
+        "px_per_count_y": 0.6605000000000001,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "apex-charge-rifle",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "enabled": false,
+          "velocity_mps": 864,
+          "zero_m": 50,
+          "distance_m": 0,
+          "body_px": 0,
+          "vfov_deg": 0,
+          "scale": 1.15
+        }
+      },
+      "apex-g7-scout": {
+        "name": "G7 侦察枪",
+        "rpm": 246.0,
+        "magazine": 10,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.641,
+        "px_per_count_y": 0.6605000000000001,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "apex-g7-scout",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "enabled": false,
+          "velocity_mps": 737,
+          "zero_m": 50,
+          "distance_m": 0,
+          "body_px": 0,
+          "vfov_deg": 0,
+          "scale": 1.4
+        }
+      },
+      "apex-30-30-repeater": {
+        "name": "30-30 连发枪",
+        "rpm": 87.6,
+        "magazine": 6,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.641,
+        "px_per_count_y": 0.6605000000000001,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "apex-30-30-repeater",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "enabled": false,
+          "velocity_mps": 711,
+          "zero_m": 50,
+          "distance_m": 0,
+          "body_px": 0,
+          "vfov_deg": 0,
+          "scale": 1.4
+        }
+      },
+      "apex-havoc-rifle": {
+        "name": "HAVOC Rifle",
+        "rpm": 672.0,
+        "magazine": 18,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.641,
+        "px_per_count_y": 0.6605000000000001,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "apex-havoc-rifle",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "enabled": false,
+          "velocity_mps": 775,
+          "zero_m": 50.0,
+          "distance_m": 0,
+          "body_px": 0,
+          "vfov_deg": 0,
+          "scale": 1.15
+        }
+      },
+      "apex-hemlok-burst-ar": {
+        "name": "Hemlok Burst AR",
+        "rpm": 930.0,
+        "magazine": 21,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.641,
+        "px_per_count_y": 0.6605000000000001,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "apex-hemlok-burst-ar",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "enabled": false,
+          "velocity_mps": 698,
+          "zero_m": 50.0,
+          "distance_m": 0,
+          "body_px": 0,
+          "vfov_deg": 0,
+          "scale": 1.3
+        }
+      },
+      "apex-nemesis-burst-ar": {
+        "name": "Nemesis Burst AR",
+        "rpm": 1080.0,
+        "magazine": 20,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 10,
+        "base_horizontal_px": 10,
+        "px_per_count_x": 0.641,
+        "px_per_count_y": 0.6605000000000001,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "apex-nemesis-burst-ar",
+        "linked_axes": false,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "enabled": true,
+          "velocity_mps": 787,
+          "zero_m": 50.0,
+          "distance_m": 100,
+          "body_px": 0,
+          "vfov_deg": 40,
+          "scale": 1.15
+        }
+      },
+      "apex-alternator-smg": {
+        "name": "Alternator SMG",
+        "rpm": 600.0,
+        "magazine": 18,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.641,
+        "px_per_count_y": 0.6605000000000001,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "apex-alternator-smg",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "enabled": false,
+          "velocity_mps": 483,
+          "zero_m": 35.0,
+          "distance_m": 0,
+          "body_px": 0,
+          "vfov_deg": 0,
+          "scale": 1.2
+        }
+      },
+      "apex-c-a-r-smg": {
+        "name": "C.A.R. SMG",
+        "rpm": 930.0,
+        "magazine": 20,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.641,
+        "px_per_count_y": 0.6605000000000001,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "apex-c-a-r-smg",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "enabled": false,
+          "velocity_mps": 457,
+          "zero_m": 35.0,
+          "distance_m": 0,
+          "body_px": 0,
+          "vfov_deg": 0,
+          "scale": 1.15
+        }
+      },
+      "apex-prowler-burst-pdw": {
+        "name": "Prowler Burst PDW",
+        "rpm": 1260.0,
+        "magazine": 20,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.641,
+        "px_per_count_y": 0.6605000000000001,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "apex-prowler-burst-pdw",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "enabled": false,
+          "velocity_mps": 457,
+          "zero_m": 35.0,
+          "distance_m": 0,
+          "body_px": 0,
+          "vfov_deg": 0,
+          "scale": 1.2
+        }
+      },
+      "apex-devotion-lmg": {
+        "name": "Devotion LMG",
+        "rpm": 300.0,
+        "magazine": 36,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.641,
+        "px_per_count_y": 0.6605000000000001,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "apex-devotion-lmg",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "enabled": false,
+          "velocity_mps": 851,
+          "zero_m": 50.0,
+          "distance_m": 0,
+          "body_px": 0,
+          "vfov_deg": 0,
+          "scale": 1.4
+        }
+      },
+      "apex-l-star-emg": {
+        "name": "L-STAR EMG",
+        "rpm": 600.0,
+        "magazine": 22,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.641,
+        "px_per_count_y": 0.6605000000000001,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "apex-l-star-emg",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "enabled": false,
+          "velocity_mps": 610,
+          "zero_m": 0,
+          "distance_m": 0,
+          "body_px": 0,
+          "vfov_deg": 0,
+          "scale": 0.5
+        }
+      },
+      "apex-m600-spitfire": {
+        "name": "M600 Spitfire",
+        "rpm": 540.0,
+        "magazine": 35,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.641,
+        "px_per_count_y": 0.6605000000000001,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "apex-m600-spitfire",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "enabled": false,
+          "velocity_mps": 698,
+          "zero_m": 50.0,
+          "distance_m": 0,
+          "body_px": 0,
+          "vfov_deg": 0,
+          "scale": 1.4
+        }
+      },
+      "apex-rampage-lmg": {
+        "name": "Rampage LMG",
+        "rpm": 300.0,
+        "magazine": 28,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.641,
+        "px_per_count_y": 0.6605000000000001,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "apex-rampage-lmg",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "enabled": false,
+          "velocity_mps": 673,
+          "zero_m": 50.0,
+          "distance_m": 0,
+          "body_px": 0,
+          "vfov_deg": 0,
+          "scale": 1.4
+        }
+      },
+      "apex-bocek-compound-bow": {
+        "name": "Bocek Compound Bow",
+        "rpm": 150.0,
+        "magazine": 1,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.641,
+        "px_per_count_y": 0.6605000000000001,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "apex-bocek-compound-bow",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "enabled": false,
+          "velocity_mps": 254,
+          "zero_m": 0.8,
+          "distance_m": 0,
+          "body_px": 0,
+          "vfov_deg": 0,
+          "scale": 1
+        }
+      },
+      "apex-triple-take": {
+        "name": "Triple Take",
+        "rpm": 90.0,
+        "magazine": 6,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.641,
+        "px_per_count_y": 0.6605000000000001,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "apex-triple-take",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "enabled": false,
+          "velocity_mps": 787,
+          "zero_m": 50.0,
+          "distance_m": 0,
+          "body_px": 0,
+          "vfov_deg": 0,
+          "scale": 1.4
+        }
+      },
+      "apex-eva-8-auto": {
+        "name": "EVA-8 Auto",
+        "rpm": 168.0,
+        "magazine": 8,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.641,
+        "px_per_count_y": 0.6605000000000001,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "apex-eva-8-auto",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "enabled": false,
+          "velocity_mps": 406,
+          "zero_m": 25.0,
+          "distance_m": 0,
+          "body_px": 0,
+          "vfov_deg": 0,
+          "scale": 1.0
+        }
+      },
+      "apex-mastiff-shotgun": {
+        "name": "Mastiff Shotgun",
+        "rpm": 66.0,
+        "magazine": 5,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.641,
+        "px_per_count_y": 0.6605000000000001,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "apex-mastiff-shotgun",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "enabled": false,
+          "velocity_mps": 406,
+          "zero_m": 25.0,
+          "distance_m": 0,
+          "body_px": 0,
+          "vfov_deg": 0,
+          "scale": 1.0
+        }
+      },
+      "apex-mozambique-shotgun": {
+        "name": "Mozambique Shotgun",
+        "rpm": 168.0,
+        "magazine": 5,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.641,
+        "px_per_count_y": 0.6605000000000001,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "apex-mozambique-shotgun",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "enabled": false,
+          "velocity_mps": 254,
+          "zero_m": 25.0,
+          "distance_m": 0,
+          "body_px": 0,
+          "vfov_deg": 0,
+          "scale": 1.0
+        }
+      },
+      "apex-peacekeeper": {
+        "name": "Peacekeeper",
+        "rpm": 300.0,
+        "magazine": 5,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.641,
+        "px_per_count_y": 0.6605000000000001,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "apex-peacekeeper",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "enabled": false,
+          "velocity_mps": 508,
+          "zero_m": 25.0,
+          "distance_m": 0,
+          "body_px": 0,
+          "vfov_deg": 0,
+          "scale": 1.0
+        }
+      },
+      "apex-p2020": {
+        "name": "P2020",
+        "rpm": 420.0,
+        "magazine": 9,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.641,
+        "px_per_count_y": 0.6605000000000001,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "apex-p2020",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "enabled": false,
+          "velocity_mps": 470,
+          "zero_m": 35.0,
+          "distance_m": 0,
+          "body_px": 0,
+          "vfov_deg": 0,
+          "scale": 1.0
+        }
+      },
+      "apex-re-45-auto": {
+        "name": "RE-45 Auto",
+        "rpm": 780.0,
+        "magazine": 20,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.641,
+        "px_per_count_y": 0.6605000000000001,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "apex-re-45-auto",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "enabled": false,
+          "velocity_mps": 495,
+          "zero_m": 35.0,
+          "distance_m": 0,
+          "body_px": 0,
+          "vfov_deg": 0,
+          "scale": 1.0
+        }
+      },
+      "apex-wingman": {
+        "name": "Wingman",
+        "rpm": 168.0,
+        "magazine": 5,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.641,
+        "px_per_count_y": 0.6605000000000001,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "apex-wingman",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "enabled": false,
+          "velocity_mps": 457,
+          "zero_m": 35.0,
+          "distance_m": 0,
+          "body_px": 0,
+          "vfov_deg": 0,
+          "scale": 1.2
+        }
+      },
+      "apex-re-45-burst": {
+        "name": "RE-45 连发型（Arsenal）",
+        "rpm": 750,
+        "magazine": 15,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.641,
+        "px_per_count_y": 0.6605000000000001,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "apex-re-45-burst",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "enabled": false,
+          "velocity_mps": 559,
+          "zero_m": 0,
+          "distance_m": 0,
+          "body_px": 0,
+          "vfov_deg": 0,
+          "scale": 1.05
+        }
+      },
+      "apex-wingman-akimbo": {
+        "name": "双持辅助手枪 Wingman",
+        "rpm": 227,
+        "magazine": 10,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.641,
+        "px_per_count_y": 0.6605000000000001,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "apex-wingman-akimbo",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "enabled": false,
+          "velocity_mps": 457,
+          "zero_m": 35.0,
+          "distance_m": 0,
+          "body_px": 0,
+          "vfov_deg": 0,
+          "scale": 1.2
+        }
+      }
+    }
+  }
 }

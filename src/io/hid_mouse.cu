@@ -464,6 +464,8 @@ bool hid_gadget_start(MouseState& st, const std::string& keyword, const std::str
     return true;
 }
 
+bool hid_gadget_has_side_buttons(){return (g_gadget_button_mask&BOTH_SIDE_KEYS)==BOTH_SIDE_KEYS;}
+
 std::pair<int,int> hid_gadget_submit(const std::array<uint8_t,HID_REPORT_LEN>& report,int recoil_x,int recoil_y,bool recoil_active) {
     std::pair<int,int> accepted_recoil{};
     g_gadget_buttons.request(uint8_t(report[1]&g_gadget_button_mask),g_auto_fire_requested.load());

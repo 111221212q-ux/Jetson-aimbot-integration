@@ -10,7 +10,12 @@ struct AimCandidate {
     float cx=0,cy=0,w=0,h=0,dx=0,dy=0,confidence=0;
     int class_id=-1,priority=0;
 };
-struct AimSelection { int index=-1; bool reseed=false; };
+struct AimSelection { int index=-1; bool reseed=false,continue_prediction=false; };
+struct HeadSupport {
+    int head_class;
+    double window_ms;
+    const std::vector<AimCandidate>& bodies;
+};
 
 class TargetLock {
     AimCandidate box_;
@@ -21,6 +26,8 @@ class TargetLock {
     bool pending_valid_=false,pair_valid_=false,motion_valid_=false;
     double pending_time_=0,pending_cam_x_=0,pending_cam_y_=0,pair_dt_=0;
     float pair_vx_=0,pair_vy_=0,motion_vx_=0,motion_vy_=0;
+    AimCandidate supporting_body_;
+    bool support_valid_=false;
 
     static float overlap(const AimCandidate& a,const AimCandidate& b){
         float w=std::min(a.cx+a.w/2,b.cx+b.w/2)-std::max(a.cx-a.w/2,b.cx-b.w/2);
@@ -33,6 +40,31 @@ class TargetLock {
     static bool bounded_velocity(float x,float y,float limit){
         return std::isfinite(x)&&std::isfinite(y)&&std::fabs(x)<=limit&&std::fabs(y)<=limit;
     }
+    static bool head_above_body(const AimCandidate& head,const AimCandidate& body){
+        return std::abs(head.cx-body.cx)<=body.w*.5f&&head.cy<=body.cy&&
+               head.cy+head.h*.5f>=body.cy-body.h*.5f;
+    }
+    void remember_support(const AimCandidate& head,const HeadSupport* support){
+        support_valid_=false;
+        if(!support||crowded_||head.class_id!=support->head_class)return;
+        for(const auto& body:support->bodies){
+            if(!head_above_body(head,body))continue;
+            if(support_valid_){support_valid_=false;return;}
+            supporting_body_=body;
+            support_valid_=true;
+        }
+    }
+    bool corroborate_gap(const AimCandidate& predicted_head,double dt,const HeadSupport* support) const{
+        if(!support||!support_valid_||gap_||crowded_||dt<=0||dt>support->window_ms)return false;
+        AimCandidate predicted_body=supporting_body_;
+        predicted_body.cx+=predicted_head.cx-box_.cx;
+        predicted_body.cy+=predicted_head.cy-box_.cy;
+        int matches=0;
+        for(const auto& body:support->bodies){
+            if(overlap(predicted_body,body)>0&&head_above_body(predicted_head,body))++matches;
+        }
+        return matches==1;
+    }
     // Per-axis reach uses the configured cursor speed cap plus the measured
     // box extents. It bounds association uncertainty, not an output command.
     static bool reachable(const AimCandidate& a,const AimCandidate& b,double dt,
@@ -44,7 +76,8 @@ public:
     AimSelection select(const std::vector<AimCandidate>& candidates,double now_ms,
                         bool engaged,float fov,float hold_ms,
                         double cam_x=0,double cam_y=0,float vx=0,float vy=0,
-                        float max_speed=0,float reference_x=0,float reference_y=0){
+                        float max_speed=0,float reference_x=0,float reference_y=0,
+                        const HeadSupport* support=nullptr){
         auto usable=[&](const AimCandidate& c){
             return c.w>0&&c.h>0&&std::isfinite(c.cx)&&std::isfinite(c.cy)&&
                    std::isfinite(c.w)&&std::isfinite(c.h)&&
@@ -99,9 +132,13 @@ public:
                     if(selected<0){pending_=c;pending_time_=now_ms;pending_cam_x_=cam_x;pending_cam_y_=cam_y;pending_valid_=true;}
                 }else pending_valid_=false;
             }
-            // A missing match invalidates output; retaining identity never emits
-            // a synthetic detection or switches to a nearby unmatched person.
-            if(selected<0){gap_=true;return {};}
+            if(selected<0){
+                const bool one_frame=same_class==0&&corroborate_gap(predicted,now_ms-seen_,support);
+                support_valid_=false;
+                if(one_frame)return {-1,false,true};
+                gap_=true;
+                return {};
+            }
         }else{
             float distance=0;
             int priority=0;
@@ -142,6 +179,7 @@ public:
             for(const auto& c:candidates)if(usable(c)&&c.class_id==candidates[selected].class_id)++same_class;
             if(same_class>1)crowded_=true;
             box_=candidates[selected];seen_=now_ms;cam_x_=cam_x;cam_y_=cam_y;
+            remember_support(box_,support);
             locked_=true;gap_=false;
         }
         return {selected,reseed};

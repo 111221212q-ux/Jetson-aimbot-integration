@@ -12,6 +12,7 @@
   "weapons": {
     "18010000001": {
       "name": "M4A1",
+      "velocity_mps": 575,
       "rpm": 800.0,
       "magazine": 30,
       "fire_modes": [
@@ -113,6 +114,7 @@
     },
     "18010000006": {
       "name": "AKM",
+      "velocity_mps": 525,
       "rpm": 600.0,
       "magazine": 30,
       "fire_modes": [
@@ -208,6 +210,7 @@
     },
     "18010000008": {
       "name": "QBZ95-1",
+      "velocity_mps": 575,
       "rpm": 678.7330316742081,
       "magazine": 30,
       "fire_modes": [
@@ -367,6 +370,7 @@
     },
     "18010000010": {
       "name": "AKS-74U",
+      "velocity_mps": 500,
       "rpm": 532.8596802841918,
       "magazine": 30,
       "fire_modes": [
@@ -473,6 +477,7 @@
     },
     "18010000012": {
       "name": "ASh-12",
+      "velocity_mps": 340,
       "rpm": 500.0,
       "magazine": 20,
       "fire_modes": [
@@ -570,6 +575,7 @@
     },
     "18010000013": {
       "name": "K416",
+      "velocity_mps": 575,
       "rpm": 879.7653958944281,
       "magazine": 30,
       "fire_modes": [
@@ -671,6 +677,7 @@
     },
     "18010000014": {
       "name": "M16A4",
+      "velocity_mps": 575,
       "rpm": 600.0,
       "magazine": 30,
       "fire_modes": [
@@ -790,6 +797,7 @@
     },
     "18010000015": {
       "name": "AUG",
+      "velocity_mps": 575,
       "rpm": 678.7330316742081,
       "magazine": 30,
       "fire_modes": [
@@ -857,6 +865,7 @@
     },
     "18010000016": {
       "name": "M7",
+      "velocity_mps": 630,
       "rpm": 649.3506493506494,
       "magazine": 20,
       "fire_modes": [
@@ -945,6 +954,7 @@
     },
     "18010000017": {
       "name": "SG552",
+      "velocity_mps": 575,
       "rpm": 906.344410876133,
       "magazine": 20,
       "fire_modes": [
@@ -1047,6 +1057,7 @@
     },
     "18010000018": {
       "name": "AK12",
+      "velocity_mps": 575,
       "rpm": 735.2941176470588,
       "magazine": 30,
       "fire_modes": [
@@ -1149,6 +1160,7 @@
     },
     "18010000021": {
       "name": "SCAR-H",
+      "velocity_mps": 630,
       "rpm": 584.7953216374269,
       "magazine": 20,
       "fire_modes": [
@@ -1268,6 +1280,7 @@
     },
     "18010000023": {
       "name": "G3",
+      "velocity_mps": 630,
       "rpm": 532.8596802841918,
       "magazine": 20,
       "fire_modes": [
@@ -1349,6 +1362,7 @@
     },
     "18010000024": {
       "name": "PTR-32",
+      "velocity_mps": 630,
       "rpm": 632.2444678609062,
       "magazine": 20,
       "fire_modes": [
@@ -1496,6 +1510,7 @@
     },
     "18010000031": {
       "name": "CAR-15",
+      "velocity_mps": 575,
       "rpm": 632.2444678609062,
       "magazine": 30,
       "fire_modes": [
@@ -1597,6 +1612,7 @@
     },
     "18010000037": {
       "name": "AS-Val",
+      "velocity_mps": 300,
       "rpm": 972.4473257698542,
       "magazine": 20,
       "fire_modes": [
@@ -1733,6 +1749,7 @@
     },
     "18010000038": {
       "name": "腾龙",
+      "velocity_mps": 575,
       "rpm": 705.8823529411765,
       "magazine": 30,
       "fire_modes": [
@@ -1796,6 +1813,7 @@
     },
     "18010000040": {
       "name": "K437",
+      "velocity_mps": 575,
       "rpm": 780.2340702210663,
       "magazine": 30,
       "fire_modes": [
@@ -1897,6 +1915,7 @@
     },
     "18010000042": {
       "name": "KC17",
+      "velocity_mps": 575,
       "rpm": 740.00074000074,
       "magazine": 30,
       "fire_modes": [
@@ -2017,6 +2036,7 @@
     },
     "18010000043": {
       "name": "MK47",
+      "velocity_mps": 525,
       "rpm": 625.0,
       "magazine": 30,
       "fire_modes": [
@@ -2138,6 +2158,7 @@
     },
     "18010000044": {
       "name": "MCX-LT",
+      "velocity_mps": 450,
       "rpm": 840.3361344537815,
       "magazine": 30,
       "fire_modes": [
@@ -2239,6 +2260,7 @@
     },
     "18010000045": {
       "name": "AR57",
+      "velocity_mps": 525,
       "rpm": 900.0090000900009,
       "magazine": 50,
       "fire_modes": [
@@ -2350,6 +2372,7 @@
     },
     "18010000049": {
       "name": "RM277",
+      "velocity_mps": 650,
       "rpm": 550.4587155963303,
       "magazine": 30,
       "fire_modes": [
@@ -2453,6 +2476,7 @@
     },
     "18010000051": {
       "name": "MDR突击步枪",
+      "velocity_mps": 630,
       "rpm": 650.0541711809318,
       "magazine": 20,
       "fire_modes": [
@@ -2541,6 +2565,7 @@
     },
     "18010000052": {
       "name": "AN94突击步枪",
+      "velocity_mps": 575,
       "rpm": 600.0,
       "magazine": 30,
       "fire_modes": [
@@ -2697,6 +2722,7 @@
     },
     "18020000001": {
       "name": "MP5",
+      "velocity_mps": 450,
       "rpm": 819.672131147541,
       "magazine": 30,
       "fire_modes": [
@@ -2801,6 +2827,7 @@
     },
     "18020000002": {
       "name": "P90",
+      "velocity_mps": 450,
       "rpm": 898.2035928143713,
       "magazine": 50,
       "fire_modes": [
@@ -3028,6 +3055,7 @@
     },
     "18020000003": {
       "name": "Vector",
+      "velocity_mps": 500,
       "rpm": 1090.909090909091,
       "magazine": 24,
       "fire_modes": [
@@ -3176,6 +3204,7 @@
     },
     "18020000004": {
       "name": "UZI",
+      "velocity_mps": 450,
       "rpm": 780.2340702210663,
       "magazine": 32,
       "fire_modes": [
@@ -3273,6 +3302,7 @@
     },
     "18020000005": {
       "name": "野牛",
+      "velocity_mps": 500,
       "rpm": 659.3406593406594,
       "magazine": 32,
       "fire_modes": [
@@ -3430,6 +3460,7 @@
     },
     "18020000006": {
       "name": "SMG-45",
+      "velocity_mps": 500,
       "rpm": 604.8387096774194,
       "magazine": 25,
       "fire_modes": [
@@ -3529,6 +3560,7 @@
     },
     "18020000008": {
       "name": "SR-3M",
+      "velocity_mps": 330,
       "rpm": 747.1980074719801,
       "magazine": 30,
       "fire_modes": [
@@ -3676,6 +3708,7 @@
     },
     "18020000009": {
       "name": "勇士",
+      "velocity_mps": 500,
       "rpm": 700.1166861143524,
       "magazine": 30,
       "fire_modes": [
@@ -3823,6 +3856,7 @@
     },
     "18020000010": {
       "name": "MP7",
+      "velocity_mps": 450,
       "rpm": 950.0134585239957,
       "magazine": 20,
       "fire_modes": [
@@ -4050,6 +4084,7 @@
     },
     "18020000011": {
       "name": "QCQ171",
+      "velocity_mps": 450,
       "rpm": 763.3587786259542,
       "magazine": 30,
       "fire_modes": [
@@ -4158,6 +4193,7 @@
     },
     "18020000012": {
       "name": "MK4",
+      "velocity_mps": 475,
       "rpm": 872.0930232558139,
       "magazine": 24,
       "fire_modes": [
@@ -4385,6 +4421,7 @@
     },
     "18020000046": {
       "name": "汤姆逊冲锋枪",
+      "velocity_mps": 500,
       "rpm": 900.0900090009002,
       "magazine": 20,
       "fire_modes": [
@@ -4536,6 +4573,7 @@
     },
     "18030000001": {
       "name": "M1014霰弹枪",
+      "velocity_mps": 450,
       "rpm": 260.8695652173913,
       "magazine": 7,
       "fire_modes": [
@@ -4570,6 +4608,7 @@
     },
     "18030000002": {
       "name": "S12K霰弹枪",
+      "velocity_mps": 300,
       "rpm": 300.0,
       "magazine": 6,
       "fire_modes": [
@@ -4604,6 +4643,7 @@
     },
     "18030000004": {
       "name": "M870霰弹枪",
+      "velocity_mps": 400,
       "rpm": 74.07407407407408,
       "magazine": 6,
       "fire_modes": [
@@ -4638,6 +4678,7 @@
     },
     "18030000005": {
       "name": "725双管霰弹枪",
+      "velocity_mps": 400,
       "rpm": 375.0,
       "magazine": 2,
       "fire_modes": [
@@ -4662,6 +4703,7 @@
     },
     "18030000006": {
       "name": "FS-12霰弹枪",
+      "velocity_mps": 450,
       "rpm": 300.0,
       "magazine": 6,
       "fire_modes": [
@@ -4696,6 +4738,7 @@
     },
     "18040000001": {
       "name": "PKM",
+      "velocity_mps": 630,
       "rpm": 668.8963210702341,
       "magazine": 75,
       "fire_modes": [
@@ -4786,6 +4829,7 @@
     },
     "18040000002": {
       "name": "M249",
+      "velocity_mps": 575,
       "rpm": 858.3690987124463,
       "magazine": 125,
       "fire_modes": [
@@ -4876,6 +4920,7 @@
     },
     "18040000003": {
       "name": "M250",
+      "velocity_mps": 630,
       "rpm": 550.4587155963303,
       "magazine": 125,
       "fire_modes": [
@@ -4967,6 +5012,7 @@
     },
     "18040000004": {
       "name": "QJB201",
+      "velocity_mps": 575,
       "rpm": 785.3403141361257,
       "magazine": 125,
       "fire_modes": [
@@ -5057,6 +5103,7 @@
     },
     "18050000002": {
       "name": "Mini-14",
+      "velocity_mps": 650,
       "rpm": 589.9705014749262,
       "magazine": 10,
       "fire_modes": [
@@ -5101,6 +5148,7 @@
     },
     "18050000003": {
       "name": "VSS",
+      "velocity_mps": 330,
       "rpm": 480.0,
       "magazine": 10,
       "fire_modes": [
@@ -5181,6 +5229,7 @@
     },
     "18050000004": {
       "name": "SVD",
+      "velocity_mps": 500,
       "rpm": 300.0,
       "magazine": 10,
       "fire_modes": [
@@ -5286,6 +5335,7 @@
     },
     "18050000005": {
       "name": "M14",
+      "velocity_mps": 575,
       "rpm": 727.2727272727273,
       "magazine": 10,
       "fire_modes": [
@@ -5363,6 +5413,7 @@
     },
     "18050000006": {
       "name": "SKS",
+      "velocity_mps": 575,
       "rpm": 510.2040816326531,
       "magazine": 10,
       "fire_modes": [
@@ -5493,6 +5544,7 @@
     },
     "18050000007": {
       "name": "SR25",
+      "velocity_mps": 550,
       "rpm": 364.0776699029126,
       "magazine": 20,
       "fire_modes": [
@@ -5617,6 +5669,7 @@
     },
     "18050000008": {
       "name": "SR9",
+      "velocity_mps": 550,
       "rpm": 260.8695652173913,
       "magazine": 10,
       "fire_modes": [
@@ -5706,6 +5759,7 @@
     },
     "18050000031": {
       "name": "PSG-1",
+      "velocity_mps": 550,
       "rpm": 300.0,
       "magazine": 10,
       "fire_modes": [
@@ -5846,6 +5900,7 @@
     },
     "18050000032": {
       "name": "Marlin杠杆步枪",
+      "velocity_mps": 750,
       "rpm": 100.0,
       "magazine": 10,
       "fire_modes": [
@@ -5970,6 +6025,7 @@
     },
     "18050000033": {
       "name": "SVCH",
+      "velocity_mps": 680,
       "rpm": 600.0,
       "magazine": 10,
       "fire_modes": [
@@ -6050,6 +6106,7 @@
     },
     "18060000007": {
       "name": "SV98",
+      "velocity_mps": 650,
       "rpm": 44.44444444444444,
       "magazine": 7,
       "fire_modes": [
@@ -6084,6 +6141,7 @@
     },
     "18060000008": {
       "name": "R93",
+      "velocity_mps": 550,
       "rpm": 55.55555555555555,
       "magazine": 10,
       "fire_modes": [
@@ -6120,6 +6178,7 @@
     },
     "18060000009": {
       "name": "M700",
+      "velocity_mps": 650,
       "rpm": 48.0,
       "magazine": 7,
       "fire_modes": [
@@ -6160,6 +6219,7 @@
     },
     "18060000011": {
       "name": "AWM",
+      "velocity_mps": 750,
       "rpm": 35.294117647058826,
       "magazine": 5,
       "fire_modes": [
@@ -6194,6 +6254,7 @@
     },
     "18060000033": {
       "name": "M82",
+      "velocity_mps": 525,
       "rpm": 100.0,
       "magazine": 5,
       "fire_modes": [
@@ -6228,6 +6289,7 @@
     },
     "18070000002": {
       "name": "QSZ92G",
+      "velocity_mps": 400,
       "rpm": 375.0,
       "magazine": 15,
       "fire_modes": [
@@ -6253,6 +6315,7 @@
     },
     "18070000003": {
       "name": ".357左轮",
+      "velocity_mps": 340,
       "rpm": 181.8181818181818,
       "magazine": 6,
       "fire_modes": [
@@ -6287,6 +6350,7 @@
     },
     "18070000004": {
       "name": "沙漠之鹰",
+      "velocity_mps": 340,
       "rpm": 206.89655172413794,
       "magazine": 7,
       "fire_modes": [
@@ -6321,6 +6385,7 @@
     },
     "18070000005": {
       "name": "G18",
+      "velocity_mps": 400,
       "rpm": 1171.875,
       "magazine": 17,
       "fire_modes": [
@@ -6427,6 +6492,7 @@
     },
     "18070000006": {
       "name": "93R",
+      "velocity_mps": 400,
       "rpm": 375.0,
       "magazine": 12,
       "fire_modes": [
@@ -6461,6 +6527,7 @@
     },
     "18070000010": {
       "name": "G17",
+      "velocity_mps": 400,
       "rpm": 461.53846153846155,
       "magazine": 17,
       "fire_modes": [
@@ -6505,6 +6572,7 @@
     },
     "18070000033": {
       "name": "M1911",
+      "velocity_mps": 400,
       "rpm": 372.67080745341616,
       "magazine": 7,
       "fire_modes": [
@@ -6541,6 +6609,7 @@
     },
     "18150000001": {
       "name": "复合弓",
+      "velocity_mps": 300,
       "rpm": 181.8181818181818,
       "magazine": 1,
       "fire_modes": [

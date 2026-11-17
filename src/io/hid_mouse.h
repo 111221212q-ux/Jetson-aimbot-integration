@@ -40,9 +40,10 @@ void hid_report_submit(UsbRawSession& usb, int16_t rx, int16_t ry, int8_t w, int
 bool hid_mouse_start(MouseState& st, UsbRawSession& usb, const std::string& keyword);
 void hid_mouse_stop(UsbRawSession& usb);
 
-// Composite gadget: existing 4-byte boot mouse, three buttons, signed-8 axes.
+// Composite gadget: four-byte mouse reports, with three or five buttons and signed-8 axes.
 // Never binds/unbinds a UDC. The physical mouse is read with the same evdev path.
 bool hid_gadget_start(MouseState& st, const std::string& keyword, const std::string& device);
+bool hid_gadget_has_side_buttons();
 std::pair<int,int> hid_gadget_submit(const std::array<uint8_t,HID_REPORT_LEN>& report,
                                     int recoil_x=0,int recoil_y=0,bool recoil_active=false);
 void hid_gadget_stop();

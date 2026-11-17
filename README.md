@@ -33,7 +33,11 @@ Nano 的 CS/CS2、三角洲模型配置与替换接口见 [Nano 部署说明](do
 使用 `python3 scripts/models.py list` 查看配置；`run <profile>` 默认只运行模拟，不发送 USB 输出。
 JSON配置支持按触发周期保持目标、失配暂停和换目标清态；`control.response_scale`、`control.integral_cap_scale`、`control.feedforward_scale` 分别控制响应带宽、积分输出上限和速度前馈，默认均为1。三角洲的开镜计算配置、有限搜索与验证限制见[控制参数报告](docs/control-tuning.md)。
 三角洲启用异步MJPG局部解码，保持1080p50和中心原像素裁剪，实测程序CPU用量约下降21%；采集后软件路径约缩短2.7ms。开关、同图回归和帧率限制见[采集优化报告](docs/pipeline-latency.md)。
-当前三角洲默认识别640×640原像素区域，辅助圈半径300像素；头部最大下移5源像素，头框高≤12时不额外下移，12～24平滑过渡，身体不变。规则与配置见[瞄点偏移说明](docs/aim-point-offset.md)。1024试验也实测50.02～50.03FPS，保留可切换配置，见[识别范围报告](docs/recognition-1024.md)。
+三角洲当前配置使用高优化 416 模型，电脑中心裁剪 932×932 后缩放到 416×416 发送，识别引擎为 `delta-force-yolo26-416-opt5-215b49434f0fe07d.engine`。原像素裁剪和其他输入尺寸通过控制台切换，尺寸契约见[416 模式说明](docs/pc-416-mode.md)。
+
+单目标跟踪支持横向反向检测和逐帧抓屏时间对齐。APEX 在 932→416 开镜模式下使用自身标定数据，技术边界见[跟踪说明](docs/fast-target-tracking.md)。`engine/red-dot-932-to-416.engine` 与对应 ONNX 提供中心 128×128 区域的红点准星检测，验证范围限于训练录像中使用的瞄具。
+
+`profiles/` 中的四款游戏配置来自 Nano 的保存状态，包括武器卡、倍镜灵敏度和个人调参。配置可在控制台调整，复制到其他设备后需按实际游戏设置标定。
 
 AI visual aimbot running on an NVIDIA Jetson Orin. The Jetson receives the game picture through a capture card, detects targets with TensorRT YOLO, and computes mouse corrections with a delay-aware control law. Commands are merged with the real mouse and emitted through a userspace USB device stack built on the kernel's `raw_gadget` (the device identifies as a generic USB mouse), so it behaves like an ordinary mouse.
 

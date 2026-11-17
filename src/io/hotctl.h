@@ -9,6 +9,21 @@
 
 #pragma once
 
+#include <atomic>
+#include <string_view>
+
+// Operator multipliers allow up to three times the calibrated baseline.
+inline constexpr float CONTROL_SCALE_MAX=3.0f;
+
+struct ControlScaleParameter {
+    std::string_view name;
+    std::atomic<float>* value;
+    bool positive=false;
+    bool set(const char* token) const;
+};
+
+const ControlScaleParameter* find_control_scale(std::string_view name);
+
 // 应用一对 key=value。返回值: true = 已应用 (日志已打印), false = 未接受
 //   (白名单外 / 值非法), 两种情形都在控制台留一行说明。
 bool hotctl_apply(const char* key, const char* val);

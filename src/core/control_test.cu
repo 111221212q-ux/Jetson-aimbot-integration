@@ -286,6 +286,30 @@ int main() {
               "估计器补偿随 spd 成比例变化 (与注入/在飞补偿同源)");
         CHECK(std::fabs((px2 - px1) - 10.0f * (1.0f - alpha) * (s100 * 0.5f)) < 1e-3f,
               "该轴变化量 = Δcounts·(1−α)·|Δs|: 刻度确实进到了预测减法, 而非只改了个变量");
+
+        const auto observed_motion = [](bool aligned, bool repeated) {
+            using namespace std::chrono;
+            const auto t0=steady_clock::now();
+            const auto first=t0-40ms, second=t0-30ms;
+            auto to_us=[](steady_clock::time_point t) {
+                return duration_cast<microseconds>(t.time_since_epoch()).count();
+            };
+            g_counts.clear();
+            ledger_set(t0-66ms,0,0);
+            ledger_set(t0-40ms,0,0);
+            ledger_set(t0-35ms,12,7);
+            ledger_set(t0-30ms,12,7);
+            EstimatorState est;
+            estimator_step(est,t0,true,0,0,T_L,20,false,false,nullptr,{},false,aligned?to_us(first):0);
+            const auto stamp=repeated?first:second;
+            estimator_step(est,t0+10ms,true,-12,-7,T_L,20,false,false,nullptr,{},false,aligned?to_us(stamp):0);
+            return std::pair<float,float>{est.fvx,est.fvy};
+        };
+        const auto baseline=observed_motion(false,false), aligned=observed_motion(true,false);
+        CHECK(std::fabs(aligned.first)<1e-3f&&baseline.first<-.01f,
+              "抓屏时刻覆盖实际 X 位移，静止目标的估计速度为零");
+        CHECK(aligned.second==baseline.second,"横向时刻不会改变 Y 速度估计");
+        CHECK(observed_motion(true,true)==baseline,"重复的抓屏时刻使用原有账本查询窗口");
     }
 
     std::cout << "[5] spd 夹取带 [SPD_MIN, SPD_MAX]\n";
@@ -468,6 +492,29 @@ int main() {
               (int16_t)(report[5]|(report[6]<<8))==-3,"Zero strength only emits physical movement");
         g_aim_output_scale=1;reset_tick();
     }
+    std::cout << "[output cap] Saturation before micro strength\n";
+    {
+        const float old_max_v=g_max_v.load();
+        const int old_spd_x=g_spd_x.load(),old_spd_y=g_spd_y.load();
+        g_spd_x=g_spd_y=100;
+        g_max_v=2;
+        auto move=[&](float x,float y){
+            reset_tick();arm_target(x,y);g_aim_enabled=true;
+            int dx=0,dy=0;
+            fire_tick(LEFT_KEY,dx,dy);
+            return std::make_pair(dx,dy);
+        };
+        CHECK(move(240,-240)==std::make_pair(2,-2),"The default command ceiling follows -x on both axes");
+        const auto small=move(48,-48);
+        g_aim_output_limit=4;
+        CHECK(move(240,-240)==std::make_pair(4,-4),"The output override doubles both saturated mouse axes");
+        CHECK(move(48,-48)==small,"Commands below the nominal ceiling are unaffected");
+        g_aim_output_scale=.5f;
+        CHECK(move(240,-240)==std::make_pair(2,-2),"The strength multiplier follows final saturation");
+        g_aim_output_scale=1;g_aim_output_limit=0;
+        g_max_v=old_max_v;g_spd_x=old_spd_x;g_spd_y=old_spd_y;
+        reset_tick();
+    }
     std::cout << "[10] Response preference, hot cap reduction and track epoch\n";
     {
         g_response_scale=1;g_integral_cap_scale=1;
@@ -510,9 +557,42 @@ int main() {
         float full=velocity_command(1),quarter=velocity_command(.25f),off=velocity_command(0);
         CHECK(std::fabs(full-.25f)<.02f&&std::fabs(quarter-.0625f)<.02f&&std::fabs(off)<.02f,
               "Feedforward preference scales the velocity contribution independently");
-        CHECK(hotctl_apply("ff_scale","0.25")&&!hotctl_apply("ff_scale","nan")&&
-              !hotctl_apply("ff_scale","1.1"),"Feedforward hot parameter validates its range");
+        CHECK(hotctl_apply("ff_scale","3")&&!hotctl_apply("ff_scale","nan")&&
+              !hotctl_apply("ff_scale","3.1")&&g_feedforward_scale==3,"Feedforward hot parameter validates its range");
         g_feedforward_scale=1;
+    }
+    std::cout << "[PID] Independent gains and derivative reset\n";
+    {
+        CHECK(hotctl_apply("p_scale","0.5")&&hotctl_apply("i_scale","0")&&
+              hotctl_apply("hip_response","1.0")&&hotctl_apply("hip_p_scale","0.25")&&
+              hotctl_apply("hip_i_scale","0"),"Both stances accept independent P and I");
+        const auto command=[](uint16_t trigger){
+            float x=0,y=0;
+            control_apply_pad(120,trigger,x,y);
+            return x;
+        };
+        reset_tick();arm_target(24,0);g_aim_enabled=true;
+        const float ads=command(RIGHT_KEY);
+        CHECK(std::fabs(ads-cmd_px(24,0)*.5)<1e-4&&
+              std::fabs(command(LEFT_KEY)-cmd_px(24,0)*.25)<1e-4,
+              "Stances apply the selected P independently");
+        CHECK(std::fabs(command(RIGHT_KEY)-ads)<1e-4,"Zero I keeps a stationary command constant");
+        CHECK(hotctl_apply("i_scale","2")&&hotctl_apply("i_cap","3"),"I can exceed the baseline");
+        command(RIGHT_KEY);
+        CHECK(command(RIGHT_KEY)>ads,"I adds to P after a sustained error");
+        CHECK(hotctl_apply("p_scale","0")&&hotctl_apply("i_scale","0")&&hotctl_apply("d_scale","0.5"),
+              "Derivative can run independently");
+        reset_tick();arm_target(24,0);g_aim_enabled=true;
+        CHECK(std::fabs(command(RIGHT_KEY))<1e-4,"First derivative reading only primes the filter");
+        arm_target(16,0);
+        CHECK(command(RIGHT_KEY)<0,"Derivative damps motion toward the aim point");
+        {std::lock_guard<std::mutex> lk(g_target.mtx);++g_target.epoch;}
+        CHECK(std::fabs(command(RIGHT_KEY))<1e-4,"Target change clears derivative history");
+        CHECK(!hotctl_apply("d_scale","3.001")&&!hotctl_apply("hip_d_scale","1e300")&&
+              !hotctl_apply("p_scale","0.5extra"),"Invalid PID hot values are rejected");
+        g_p_scale=g_i_scale=g_hip_p_scale=g_hip_i_scale=g_integral_cap_scale=1;
+        g_hip_response_scale=-1;g_d_scale=g_hip_d_scale=0;
+        reset_tick();
     }
     std::cout << "[11] Persistent geometric target selection\n";
     {
@@ -667,6 +747,27 @@ int main() {
          CHECK(!g_target.valid&&g_target.fire.sequence==0,"Missing detections clear fire metadata in the same publication");}
     }
     auto_fire_cases([](bool ok,const char* message){CHECK(ok,message);});
+    std::cout << "[reticle] Visual alignment and center fallback\n";
+    {
+        reset_tick();g_aim_enabled=true;g_aim_mode=2;
+        constexpr float x=36,y=48;
+        arm_target(x,y);
+        {
+            std::lock_guard<std::mutex> lock(g_target.mtx);
+            g_target.fire.reticle_x=x;g_target.fire.reticle_y=y;
+        }
+        auto tick=[]{
+            float dx=0,dy=0;
+            control_apply_pad(120,RIGHT_KEY,dx,dy);
+            return std::make_pair(dx,dy);
+        };
+        const auto aligned=tick();
+        CHECK(aligned.first==0&&aligned.second==0,"No correction when the reticle aligns with the target");
+        EstimatorState next;
+        estimator_step(next,std::chrono::steady_clock::now(),true,x,y,60,2,true);
+        const auto center=tick();
+        CHECK(center.first>0&&center.second>0,"The next frame without a reticle uses the frame center");
+    }
     std::cout << (g_fail ? "FAILED\n" : "ALL PASS\n");
     return g_fail ? 1 : 0;
 }

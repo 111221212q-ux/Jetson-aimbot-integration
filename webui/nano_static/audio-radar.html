@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Nano · 声音雷达</title>
+    <link rel="stylesheet" href="/style.css">
+    <script defer src="/audio-radar.js"></script>
+</head>
+<body>
+<main class="radar-page">
+    <header>
+        <div><p class="eyebrow">NANO / AUDIO RADAR</p><h1>声音雷达</h1></div>
+        <a class="radar-link" href="/">返回控制台</a>
+    </header>
+    <section class="panel">
+        <div class="panel-heading">
+            <h2 id="radar-source">Windows 游戏音频</h2>
+            <span class="badge" id="radar-status" role="status">连接中</span>
+        </div>
+        <svg class="radar-plot" viewBox="0 0 320 155" role="img" aria-label="游戏声道偏向图">
+            <path d="M35 125 A125 104 0 0 1 285 125 M77 125 A83 69 0 0 1 243 125 M119 125 A41 34 0 0 1 201 125"/>
+            <path d="M35 125 H285 M160 21 V125 M72 51 L160 125 L248 51"/>
+            <circle cx="160" cy="125" r="4"/>
+            <circle id="radar-marker" cx="160" cy="125" r="7" visibility="hidden"/>
+            <text x="31" y="147">左</text><text x="153" y="147">中央</text><text x="277" y="147">右</text>
+        </svg>
+        <p class="radar-direction" id="radar-direction">—</p>
+        <div class="fields">
+            <label>左声道 <span class="unit" id="radar-left-db">—</span>
+                <meter id="radar-left" min="-90" max="0" value="-90"></meter>
+            </label>
+            <label>右声道 <span class="unit" id="radar-right-db">—</span>
+                <meter id="radar-right" min="-90" max="0" value="-90"></meter>
+            </label>
+        </div>
+        <label>显示门限 <span class="unit">dBFS</span>
+            <input id="radar-threshold" type="number" min="-90" max="0" step="1" value="-50">
+            <small>数值越低，越轻的声音也会显示。声强受游戏音量和音效混合影响。</small>
+        </label>
+        <p class="muted small">角度表示左右声道的偏向，离中心越远表示声音越强。立体声无法可靠区分前后；重叠的声音会合在一起。</p>
+    </section>
+</main>
+</body>
+</html>

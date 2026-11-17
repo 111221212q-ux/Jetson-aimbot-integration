@@ -28,6 +28,7 @@ GAMES={'delta-force':(1,{'deltaforceclient-win64-shipping.exe'}),
        'cs2':(2,{'cs2.exe'}), 'apex':(3,{'r5apex.exe','r5apex_dx12.exe'}),
        'valorant':(4,{'valorant-win64-shipping.exe'})}
 BENCH_FLAG=4
+CLOCK_SAMPLES=8
 user32=C.WinDLL('user32');kernel=C.WinDLL('kernel32')
 user32.GetForegroundWindow.restype=W.HWND
 user32.GetWindowThreadProcessId.argtypes=[W.HWND,C.POINTER(W.DWORD)]
@@ -185,15 +186,16 @@ class LatestCapture:
             if capture:capture.close()
             self.invalidate('stopped')
 
-def sync_clock(sock,game,desktop,bench,size=640,crop_size=640):
+def clock_sample(sock,sequence):
+    before=clock_us();sock.sendall(Header(PING,sequence=sequence,send_us=before).pack())
+    reply=receive(sock);after=clock_us()
+    if reply.kind!=PONG or reply.sequence!=sequence or reply.send_us!=before:raise ValueError('Clock response mismatch')
+    rtt=(after-before)-(reply.aux2-reply.aux1)
+    return rtt,((reply.aux1-before)+(reply.aux2-after))//2
+
+def negotiate_clock(sock,game,desktop,bench,size,crop_size,samples):
     _,_,version=geometry(size,crop_size)
-    samples=[]
-    for sequence in range(1,9):
-        before=clock_us();sock.sendall(Header(PING,sequence=sequence,send_us=before).pack())
-        reply=receive(sock);after=clock_us()
-        if reply.kind!=PONG or reply.sequence!=sequence or reply.send_us!=before:raise ValueError('Clock response mismatch')
-        rtt=(after-before)-(reply.aux2-reply.aux1)
-        if rtt>=0:samples.append((rtt,((reply.aux1-before)+(reply.aux2-after))//2))
+    samples=[sample for sample in samples if sample[0]>=0]
     if not samples:raise ValueError('No valid clock sample')
     rtt,offset=min(samples)
     uncertainty=max(1,(rtt+1)//2)
@@ -205,17 +207,28 @@ def sync_clock(sock,game,desktop,bench,size=640,crop_size=640):
     if ack.kind!=ACK or ack.version!=version or (ack.width,ack.height)!=(size,size):raise ValueError('Source negotiation failed')
     return offset,uncertainty,ack.aux2
 
+def sync_clock(sock,game,desktop,bench,size=640,crop_size=640):
+    samples=[clock_sample(sock,sequence) for sequence in range(1,CLOCK_SAMPLES+1)]
+    return negotiate_clock(sock,game,desktop,bench,size,crop_size,samples)
+
 def session(args,capture,stop,metrics,totals,game):
     size,crop_size=capture.geometry;generation=capture.generation;_,_,version=geometry(size,crop_size)
     with socket.create_connection((args.host,args.port),timeout=2) as sock:
         sock.settimeout(1);sock.setsockopt(socket.IPPROTO_TCP,socket.TCP_NODELAY,1)
         offset,uncertainty,budget=sync_clock(sock,game,tuple(args.desktop),args.bench_desktop,size,crop_size)
         args.last_budget=budget
-        sequence=0;last_source=0;last_sync=time.monotonic();next_due_us=0
+        sequence=0;last_source=0;next_due_us=0
+        clock_samples=[]
+        ping_period=min(args.sync_interval,.5)/CLOCK_SAMPLES
+        last_ping=time.monotonic()
         while not stop.is_set() and capture.game==game and capture.generation==generation and time.monotonic()<args.deadline:
-            # Keep idle links alive inside the receiver's one-second I/O bound.
-            if time.monotonic()-last_sync>=min(args.sync_interval,.5):
-                offset,uncertainty,budget=sync_clock(sock,game,tuple(args.desktop),args.bench_desktop,size,crop_size);last_sync=time.monotonic()
+            # Distribute clock samples across frames while keeping idle links alive.
+            if time.monotonic()-last_ping>=ping_period:
+                clock_samples.append(clock_sample(sock,len(clock_samples)+1))
+                if len(clock_samples)==CLOCK_SAMPLES:
+                    offset,uncertainty,budget=negotiate_clock(sock,game,tuple(args.desktop),args.bench_desktop,size,crop_size,clock_samples)
+                    clock_samples.clear()
+                last_ping=time.monotonic()
             item=capture.next(last_source)
             if item is None:
                 if capture.latest is None:

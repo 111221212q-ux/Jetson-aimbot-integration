@@ -77,4 +77,8 @@ $NVCC "$BUILD/calib_test.o" $CONTROL_TEST_OBJS $LIBS $OCV -lopencv_imgcodecs $TR
 
 g++ -O2 -std=c++17 -I"$SRC" "$ROOT/scripts/test/recoil_test.cpp" -o "$BUILD/recoil_test"
 "$BUILD/recoil_test"
+g++ -O2 -std=c++17 -I"$SRC" "$ROOT/scripts/test/auto_flash_test.cpp" -o "$BUILD/auto_flash_test"
+"$BUILD/auto_flash_test"
+g++ -O2 -std=c++17 -I"$SRC" "$ROOT/scripts/test/ballistics_test.cpp" -o "$BUILD/ballistics_test"
+"$BUILD/ballistics_test"
 echo "✅ 编译完成 → $BIN"

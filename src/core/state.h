@@ -36,6 +36,7 @@ constexpr const char* DEFAULT_KEYWORD  = "";         // 空 = 任一 *-event-mou
 constexpr const char* DEV_SEARCH_PATH  = "/dev/input/by-id/";
 
 const float FOV_RADIUS   = 150.0f;                   // FOV 半径默认值 (px): 目标筛选圈兼积分器边界; 经 -r 或热参 fov 覆盖 (运行时 g_fov_radius)
+constexpr float FOV_RADIUS_MIN = 10.0f, FOV_RADIUS_MAX = 2000.0f;
 const int   HOT_CTL_PORT = 47700;                    // 热参数通道端口 (UDP, 仅绑 127.0.0.1)
 const int   CAP_SIZE     = 640;                      // 最小采集边长 (px): 模型输入更小时也按此尺寸采集, 再居中裁到模型输入
 const float TICK_MS      = 1000.0f / DEFAULT_FREQ;   // 控制拍周期 (ms)
@@ -153,8 +154,11 @@ inline std::atomic<bool> g_auto_fire_requested{false},g_auto_fire_accepted{false
 inline std::atomic<float> g_response_scale{1.0f}, g_integral_cap_scale{1.0f};
 inline std::atomic<float> g_feedforward_scale{1.0f};
 inline std::atomic<float> g_aim_output_scale{1.0f};
+inline std::atomic<float> g_aim_output_limit{0};      // px/ms; 0 inherits -x
 // Negative means inherit the corresponding base/ADS operator preference.
 inline std::atomic<float> g_hip_response_scale{-1},g_hip_integral_cap_scale{-1},g_hip_feedforward_scale{-1};
+inline std::atomic<float> g_p_scale{1},g_i_scale{1},g_d_scale{0};
+inline std::atomic<float> g_hip_p_scale{1},g_hip_i_scale{1},g_hip_d_scale{0};
 inline float response_preference(bool ads,float base,float hip){return !ads&&hip>=0?hip:base;}
 inline std::atomic<bool> g_aim_tracking{false};
 inline std::atomic<bool> g_hip_continuous{false};

@@ -17,7 +17,10 @@ def convert(pack,source):
     w=p['weapon'];refs=w['references'];handling=p['handling']
     aiming=handling['aimingProfiles'][refs['aimingProfileId']]
     profile=handling['recoilProfiles'][aiming['adsRecoilProfileId']]
+    bullet_id=refs.get('modes',{}).get('sol',{}).get('bulletProfileId')
+    speed=p.get('combat',{}).get('bulletProfiles',{}).get(bullet_id,{}).get('initialSpeedCmPerSecond')
     return {'name':p['display']['strings'][p['weaponId']],
+            **({'velocity_mps':speed/100} if speed is not None else {}),
             'rpm':60/w['fireControl']['fireIntervalSeconds'],
             'magazine':w['ammunition']['clipCapacity'],
             'fire_modes':w['fireControl']['supportedModes'],

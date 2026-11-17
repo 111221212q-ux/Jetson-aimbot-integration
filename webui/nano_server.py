@@ -7,11 +7,12 @@ import secrets
 from urllib.parse import urlsplit
 
 from nano_backend import Console
+from visual_radar import VisualRadar
 
 STATIC=Path(__file__).with_name('nano_static')
 
 
-def handler(console,token):
+def handler(console,token,visual=None):
     class Handler(BaseHTTPRequestHandler):
         def permitted_host(self):
             host=self.headers.get('Host','')
@@ -29,6 +30,8 @@ def handler(console,token):
             if not self.permitted_host():return self.send(403,{'error':'不允许的访问地址'})
             path=urlsplit(self.path).path
             if path=='/api/state':return self.send(200,console.state())
+            if path=='/api/visual-radar':
+                return self.send(200,visual.state() if visual else {'game':None,'mask':0})
             files={'/':('index.html','text/html; charset=utf-8'),'/app.js':('app.js','text/javascript; charset=utf-8'),'/style.css':('style.css','text/css; charset=utf-8')}
             files['/recoil.js']=('recoil.js','text/javascript; charset=utf-8')
             if path not in files:return self.send(404,{'error':'页面不存在'})
@@ -50,6 +53,9 @@ def handler(console,token):
                 self.send(200,result)
             except (ValueError,KeyError,TypeError,OSError) as error:self.send(400,{'error':str(error)})
             except Exception:self.send(500,{'error':'操作未完成，请查看设备日志'})
+        def log_request(self, code='-', size='-'):
+            if self.path != '/api/visual-radar' or str(code) != '200':
+                super().log_request(code,size)
     return Handler
 
 
@@ -58,7 +64,12 @@ def main():
     parser.add_argument('--bind',default='192.168.55.1');parser.add_argument('--port',type=int,default=8765)
     args=parser.parse_args()
     console=Console();console.start_telemetry()
-    server=ThreadingHTTPServer((args.bind,args.port),handler(console,secrets.token_hex(24)))
+    visual=None
+    try:
+        visual=VisualRadar()
+    except OSError as error:
+        print(f'Visual radar unavailable: {error}',flush=True)
+    server=ThreadingHTTPServer((args.bind,args.port),handler(console,secrets.token_hex(24),visual))
     print(f'Nano console http://{args.bind}:{args.port}',flush=True)
     server.serve_forever()
 

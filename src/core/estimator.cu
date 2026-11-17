@@ -14,6 +14,8 @@
 #include <mutex>
 
 #include "core/state.h"
+#include "core/cs2_faction.h"
+#include "core/tracking_lead.h"
 #include "io/pad_output.h"   // own_motion_ledger/own_motion_scale: 账本来源与逐轴比例随输出模式
 
 // â = ȳ·β/T² (创新均值自洽反演加速度, 任何帧率下都精确); ȳ 不过白噪声显著性地板
@@ -28,13 +30,16 @@ static inline float accel_est(float ybar, float m2, float beta, float dt,
 
 float estimator_step(EstimatorState& st, std::chrono::steady_clock::time_point now,
                      bool found, float best_dx, float best_dy,
-                     float l_est,float max_v,bool reseed,bool ads_only,const FireDetection* fire,SourceStamp source) {
+                     float l_est,float max_v,bool reseed,bool ads_only,const FireDetection* fire,SourceStamp source,
+                     bool fast_horizontal_reversal,int64_t observed_x_us) {
     if(reseed)st=EstimatorState{};
     float dt=(float)elapsed_ms(now,st.t_prev); st.t_prev=now;
     dt=std::clamp(dt,1.0f,100.0f);
     // 本帧的自身运动换算快照: 账本来源 (hid = g_counts / pad = 摇杆账本) 与
     //   账本→像素 的逐轴比例 (逐轴有效增益) — 与本拍注入同一口径
     const CountsHistory& ledger=own_motion_ledger();
+    const int64_t previous_x_us=st.observed_x_us;
+    st.observed_x_us=observed_x_us;
     const LedgerPxScale sc=own_motion_scale();
     const float s_x=sc.x, s_y=sc.y;
 
@@ -46,10 +51,18 @@ float estimator_step(EstimatorState& st, std::chrono::steady_clock::time_point n
             float Lc=l_est*PRED_L_COMP;
             auto c0=ledger.at(shift_ms(now,-(double)Lc-dt));
             auto c1=ledger.at(shift_ms(now,-(double)Lc));
+            const bool aligned_x=previous_x_us>0&&previous_x_us<observed_x_us;
+            if(aligned_x){
+                using std::chrono::microseconds;
+                using TimePoint=std::chrono::steady_clock::time_point;
+                c0.first=ledger.at(TimePoint(microseconds(previous_x_us))).first;
+                c1.first=ledger.at(TimePoint(microseconds(observed_x_us))).first;
+            }
             float cax=(float)(c1.first-c0.first), cay=(float)(c1.second-c0.second);
             float px_pred=st.fx+st.fvx*dt-s_x*cax, py_pred=st.fy+st.fvy*dt-s_y*cay;
             float inx=best_dx-px_pred, iny=best_dy-py_pred;
             if (std::hypot(inx,iny)>TRACK_JUMP_GATE) { st.fx=best_dx;st.fy=best_dy;st.fvx=0;st.fvy=0;
+                st.reverse_ms=0;
                 st.csx=st.csy=0;
                 // 跳变 = 目标模型破缺: v̂ 从 0 重建, â 传感器一并清零抑制
                 st.sig2rx=st.sig2ry=1;st.ybar_x=st.ybar_y=0;st.ax_e=st.ay_e=0;
@@ -72,7 +85,7 @@ float estimator_step(EstimatorState& st, std::chrono::steady_clock::time_point n
                    //   真实目标创新; 失配残留 ∝ Δ·a_own, 瞬态成对, 由活动门吸收)
                    auto c0n=ledger.at(shift_ms(now,-(double)l_est-dt));
                    auto c1n=ledger.at(shift_ms(now,-(double)l_est));
-                   float inx_c=inx-s_x*((c1.first-c0.first)-(float)(c1n.first-c0n.first));
+                   float inx_c=aligned_x?inx:inx-s_x*((c1.first-c0.first)-(float)(c1n.first-c0n.first));
                    float iny_c=iny-s_y*((c1.second-c0.second)-(float)(c1n.second-c0n.second));
                    float clx=std::clamp(inx_c,-ACC_SIG_CLIP_K*srx,ACC_SIG_CLIP_K*srx);
                    float cly=std::clamp(iny_c,-ACC_SIG_CLIP_K*sry,ACC_SIG_CLIP_K*sry);
@@ -111,7 +124,29 @@ float estimator_step(EstimatorState& st, std::chrono::steady_clock::time_point n
                    float accy=(st.fvy>0)?-iny/sy:(st.fvy<0)?iny/sy:-CUSUM_K;
                    st.csx=std::max(0.0f,st.csx+std::min(std::max(accx,0.0f),CUSUM_C)-CUSUM_K);
                    st.csy=std::max(0.0f,st.csy+std::min(std::max(accy,0.0f),CUSUM_C)-CUSUM_K);
-                   if (st.csx>=CUSUM_H && st.fvx!=0) { st.fvx=0; st.csx=0;
+                   bool confirmed_reverse=false;
+                   if(fast_horizontal_reversal&&st.last_x_valid){
+                       // The calibrated loop sets the duration budget. The
+                       // wide-delay and FPS suites select the conservative
+                       // camera-motion uncertainty and minimum duration.
+                       constexpr float camera_uncertainty_fraction=.75f;
+                       constexpr float min_reverse_delay_fraction=.60f;
+                       const float camera_x=s_x*cax;
+                       const float dx=best_dx-st.last_x+camera_x;
+                       const float camera_uncertainty=camera_uncertainty_fraction*std::fabs(camera_x);
+                       const bool opposite=dt<l_est&&dx*st.fvx<0&&std::fabs(dx)>camera_uncertainty;
+                       const float duration=st.reverse_ms+dt;
+                       const bool consecutive=opposite&&st.reverse_ms>0&&st.reverse_x*dx>0&&duration<=l_est;
+                       const float total_dx=st.reverse_x+dx;
+                       const float total_view_uncertainty=st.reverse_view_uncertainty+camera_uncertainty;
+                       confirmed_reverse=consecutive&&duration>=min_reverse_delay_fraction*l_est&&
+                           st.csx>=CUSUM_C&&std::fabs(total_dx)>total_view_uncertainty+ACC_SIG_CLIP_K*srx;
+                       st.reverse_x=consecutive?total_dx:dx;
+                       st.reverse_view_uncertainty=consecutive?total_view_uncertainty:camera_uncertainty;
+                       st.reverse_ms=consecutive?duration:opposite?dt:0;
+                   }
+                   if ((confirmed_reverse||st.csx>=CUSUM_H) && st.fvx!=0) { st.fvx=0; st.csx=0;
+                       st.reverse_ms=0;
                        st.reb_x=true; st.reb_until_x=shift_ms(now,ACC_RB_HOLD_N*dt/beta); }
                    if (st.csy>=CUSUM_H && st.fvy!=0) { st.fvy=0; st.csy=0;
                        st.reb_y=true; st.reb_until_y=shift_ms(now,ACC_RB_HOLD_N*dt/beta); }
@@ -124,9 +159,15 @@ float estimator_step(EstimatorState& st, std::chrono::steady_clock::time_point n
                    if (st.reb_y) st.ay_e=0;
                    st.last_dt=dt; st.last_alpha=alpha; st.last_beta=beta; }
         }
+        st.last_x=best_dx;
+        st.last_x_valid=fast_horizontal_reversal;
+        if(!fast_horizontal_reversal)st.reverse_ms=0;
         { std::lock_guard<std::mutex> lk(g_target.mtx);
+          if(fire&&fire->cs2_faction!=g_cs2_faction.load())return dt;
           if(reseed)++g_target.epoch;
           g_target.fire=fire?*fire:FireDetection{};
+          g_target.fire.tracking_lead=horizontal_lead(st.fvx,g_target.fire.tracking_lead_ms,
+                                                       !st.reb_x&&st.csx==0);
           g_target.fire.sigma_x=std::sqrt(std::max(0.0f,st.sig2rx));
           g_target.fire.sigma_y=std::sqrt(std::max(0.0f,st.sig2ry));
           g_target.px=st.fx;g_target.py=st.fy;g_target.vx=st.fvx;g_target.vy=st.fvy;
@@ -137,6 +178,8 @@ float estimator_step(EstimatorState& st, std::chrono::steady_clock::time_point n
           g_target.l_est_ms=l_est;
           g_target.t_pub=now;g_target.valid=true;g_target.ads_only=ads_only;g_target.source=source; }
     } else {
+        st.last_x_valid=false;
+        st.reverse_ms=0;
         std::lock_guard<std::mutex> lk(g_target.mtx); g_target.valid=false;g_target.fire=FireDetection{};
     }
     return dt;

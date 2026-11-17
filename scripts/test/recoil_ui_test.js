@@ -1,9 +1,14 @@
 const assert=require('node:assert/strict');
-const {recoilCurve,recoilDefaults,recoilReference,recoilTrial}=require('../../webui/nano_static/recoil.js');
+const {recoilCurve,recoilCurveValue,recoilDefaults,recoilReference,recoilTrial}=require('../../webui/nano_static/recoil.js');
 assert.deepEqual(recoilCurve('',35,true),[]);
 assert.deepEqual(recoilCurve('1, 2 3',3,true),[1,2,3]);
 assert.deepEqual(recoilCurve('1, 2, 3,',3,true),[1,2,3]);
 for(const value of ['1,-2,3','1,NaN,3','1,2'])assert.throws(()=>recoilCurve(value,3,true));
+const inherited={value:'1, 2, 3',dataset:{defaultCurve:'1, 2, 3'}};
+assert.deepEqual(recoilCurveValue(inherited,4,true),[]);
+assert.deepEqual(recoilCurveValue({...inherited,value:'1, 2, 4'},3,true),[1,2,4]);
+assert.throws(()=>recoilCurveValue({...inherited,value:'1, 2, 4'},4,true));
+assert.deepEqual(recoilCurveValue({...inherited,value:''},4,true),[]);
 const c=recoilDefaults({calibration:{source_px_per_count:[.5,.6]}});
 assert.equal(c.weapons.thompson.px_per_count_y,.6);assert.equal(c.enabled,false);
 assert.equal(c.weapons.thompson.base_vertical_px,0);

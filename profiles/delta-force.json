@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "name": "三角洲 YOLO26m 1020 原像素640",
-  "engine": "engine/delta-force-yolo26-640-17b3c74c5876b576.engine",
+  "name": "Delta Force YOLO26m 416 OPT5",
+  "engine": "engine/delta-force-yolo26-416-opt5-215b49434f0fe07d.engine",
   "labels": [
     "body",
     "head",
@@ -14,32 +14,33 @@
   ],
   "targets": [
     {
-      "label": "head",
-      "y_percent": 35,
-      "y_pixels": 2,
-      "y_pixels_min_height": 20
-    },
-    {
       "label": "body",
-      "y_percent": 80
+      "y_percent": 83
     },
     {
-      "label": "ai",
-      "y_percent": 80,
-      "ads_only": true
+      "label": "head",
+      "y_percent": 40
+    },
+    {
+      "label": "tool",
+      "y_percent": 50
+    },
+    {
+      "label": "laotai",
+      "y_percent": 80
     }
   ],
   "preprocess": "crop",
-  "confidence": 0.35,
-  "fov": 300,
-  "delay_ms": 78.2,
+  "confidence": 0.3,
+  "fov": 1000,
+  "delay_ms": 39.6,
   "speed": [
     194,
-    191
+    194
   ],
   "ads_speed": [
     194,
-    191
+    194
   ],
   "capture": {
     "device": "/dev/video0",
@@ -47,18 +48,30 @@
     "fps": 50,
     "width": 1920,
     "height": 1080,
-    "mjpeg_roi": true
+    "mjpeg_roi": true,
+    "source": "pc",
+    "pc": {
+      "port": 18804,
+      "desktop_width": 2560,
+      "desktop_height": 1440,
+      "max_frame_age_ms": 60,
+      "nominal_fps": 120,
+      "cuda_graph": true,
+      "game": "delta-force",
+      "input_size": 416,
+      "crop_size": 932
+    }
   },
   "contract": {
-    "sha256": "17b3c74c5876b576cc744ce100b84d019e17ab8455cdf00622867e5c00e5cd1d",
+    "sha256": "215b49434f0fe07d21843b996dd2987b0d27b9e321a902031490276699ee8647",
     "tensorrt": "10.3.0",
     "input": {
       "name": "images",
       "shape": [
         1,
         3,
-        640,
-        640
+        416,
+        416
       ],
       "dtype": "DataType.FLOAT"
     },
@@ -75,40 +88,1938 @@
   },
   "aim_key": "any",
   "control": {
-    "response_scale": 0.9,
-    "integral_cap_scale": 0.1,
-    "feedforward_scale": 0.8,
+    "response_scale": 1,
+    "integral_cap_scale": 1.5,
+    "feedforward_scale": 1,
     "hip_response_scale": 1,
     "hip_integral_cap_scale": 0.125,
-    "hip_feedforward_scale": 1
+    "hip_feedforward_scale": 1,
+    "i_scale": 1.8,
+    "p_scale": 1.1,
+    "d_scale": 0.1
   },
   "calibration": {
-    "scene": "ADS, settings confirmed unchanged",
-    "channel_delay_ms": 64.3,
-    "processing_ms_estimate": 13.9113,
-    "operating_delay_ms_estimate": 78.2,
+    "scene": "ADS, PC932 centre ROI resized to416, same held-right magnification",
+    "operating_delay_ms_estimate": 39.6,
     "source_px_per_count": [
       0.5163333333333333,
       0.5245
     ],
-    "verification": "ADS channel64.3ms plus current scalar processing median13.9113ms; HIP sensitivity not independently calibrated"
+    "verification": "Native accepted tail-family estimate with inference active. Tail/onset differ2.7ms; X/Y medians differ8.3ms within18.04ms median sampling interval. Sampler adds load/cadence differs from normal gameplay; not an external input-to-photon measurement. Do not add inference processing again.",
+    "source": "pc",
+    "desktop": [
+      2560,
+      1440
+    ],
+    "input": [
+      416,
+      416
+    ],
+    "coordinate_scale": 1.3333333333333333,
+    "measurement_kind": "full_loop_inference_active",
+    "full_loop_delay_ms": 39.6,
+    "full_loop_mad_ms": 11.5,
+    "full_loop_readings": 7,
+    "valid_segments": 7,
+    "total_segments": 8,
+    "onset_delay_ms": 42.3,
+    "onset_mad_ms": 12.7,
+    "stop_delay_ms": 53.6,
+    "stop_mad_ms": 17.2,
+    "x_tail_delay_ms": 39.6,
+    "x_tail_readings": 4,
+    "y_tail_delay_ms": 47.9,
+    "y_tail_readings": 3,
+    "median_sample_interval_ms": 18.04,
+    "average_sample_interval_ms": 25.23,
+    "sampler_cpu_ms_per_frame": 5.72,
+    "inference_frames": 153,
+    "ads_frames": 153,
+    "physical_left_frames": 0,
+    "native_roi_size": 932,
+    "measured_at": "2026-11-05T11:28:38.757977+08:00",
+    "evidence": "build/full-loop-416-1793849318757977200",
+    "previous_measurement": {
+      "scene": "ADS, native PC640 foreground capture, unchanged magnification",
+      "channel_delay_ms": 42.3,
+      "processing_ms_estimate": 13.027550000000002,
+      "operating_delay_ms_estimate": 55.3,
+      "source_px_per_count": [
+        0.5163333333333333,
+        0.5245
+      ],
+      "verification": "Accepted physical tail measurement; inference paused during calibration. Operating delay adds median normal processing-window P50; not a simultaneous full-loop physical measurement.",
+      "channel_mad_ms": 5.3,
+      "channel_readings": 8,
+      "processing_windows": 20,
+      "source": "pc",
+      "desktop": [
+        2560,
+        1440
+      ],
+      "input": [
+        640,
+        640
+      ],
+      "coordinate_scale": 1.3333333333333333
+    }
   },
   "output_format": "end2end",
   "model_source": {
-    "description": "用户提供 YOLO26m 1020 · 640 · 8类；AI仅右键开镜，独立开镜/腰射参数",
+    "description": "YOLO26m 416 · 中央932×932等比缩放到416×416 · 缩放后无损直传 (TensorRT optimization level 5)",
     "archive_sha256": "47510977cda5bb684f785f51d96aab6a61aa0a1db223dc5893527b36912baa0b",
-    "onnx_sha256": "e634ff2f0c19e2bb4f7c29ae666e0e98da97d3e4c6968915c0984a1f38636fe4",
+    "onnx_sha256": "52a03bae6e524d70d4b1ef242836c214462454a0f6c1f67243a4345855b9d88b",
     "provenance": "User supplied ZIP; original author and training quality unverified"
   },
   "tracking": {
-    "fast_association": true
+    "fast_association": true,
+    "lead_body_ms": 40,
+    "lead_head_ms": 40,
+    "lead_max_ms": 300
   },
   "auto_fire": {
-    "enabled": true,
+    "enabled": false,
     "observe_only": false,
     "allow_ai": true,
-    "min_confidence": 0.7,
-    "inset": 0.05,
-    "confirm_frames": 1
+    "min_confidence": 0.65,
+    "inset": -0.4,
+    "confirm_frames": 1,
+    "body_scale": 1.6,
+    "hip_enabled": false
+  },
+  "recoil": {
+    "enabled": true,
+    "observe_only": false,
+    "active_weapon": "df-18050000005",
+    "weapons": {
+      "thompson": {
+        "name": "汤姆逊冲锋枪",
+        "rpm": 900,
+        "magazine": 35,
+        "vertical_multiplier": 0.72,
+        "horizontal_multiplier": 0.72,
+        "stability_multiplier": 0.88,
+        "base_vertical_px": 10,
+        "base_horizontal_px": 10,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1.3,
+        "gain_y": 1.7,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18020000046",
+        "linked_axes": false,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18010000001": {
+        "name": "M4A1",
+        "rpm": 800.0,
+        "magazine": 45,
+        "vertical_multiplier": 0.73,
+        "horizontal_multiplier": 0.56,
+        "stability_multiplier": 1,
+        "base_vertical_px": 10,
+        "base_horizontal_px": 10,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1.2,
+        "gain_y": 1.1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18010000001",
+        "linked_axes": false,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18010000006": {
+        "name": "AKM",
+        "rpm": 600.0,
+        "magazine": 30,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 10,
+        "base_horizontal_px": 10,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 0.7,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18010000006",
+        "linked_axes": false,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18010000008": {
+        "name": "QBZ95-1",
+        "rpm": 678.7330316742081,
+        "magazine": 30,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18010000008",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18010000010": {
+        "name": "AKS-74U",
+        "rpm": 532.8596802841918,
+        "magazine": 30,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18010000010",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18010000012": {
+        "name": "ASh-12",
+        "rpm": 500.0,
+        "magazine": 30,
+        "vertical_multiplier": 0.76,
+        "horizontal_multiplier": 0.76,
+        "stability_multiplier": 1,
+        "base_vertical_px": 10,
+        "base_horizontal_px": 10,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 0.8,
+        "gain_y": 1.9,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18010000012",
+        "linked_axes": false,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18010000013": {
+        "name": "K416",
+        "rpm": 879.7653958944281,
+        "magazine": 30,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18010000013",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18010000014": {
+        "name": "M16A4",
+        "rpm": 600.0,
+        "magazine": 30,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18010000014",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18010000015": {
+        "name": "AUG",
+        "rpm": 678.7330316742081,
+        "magazine": 30,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18010000015",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18010000016": {
+        "name": "M7",
+        "rpm": 649.3506493506494,
+        "magazine": 45,
+        "vertical_multiplier": 0.83,
+        "horizontal_multiplier": 0.83,
+        "stability_multiplier": 1,
+        "base_vertical_px": 10,
+        "base_horizontal_px": 10,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 0.9,
+        "gain_y": 1.45,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18010000016",
+        "linked_axes": false,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 893,
+          "distance_m": 0,
+          "body_px": 0,
+          "lead_scale": 0
+        }
+      },
+      "df-18010000017": {
+        "name": "SG552",
+        "rpm": 906.344410876133,
+        "magazine": 20,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18010000017",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18010000018": {
+        "name": "AK12",
+        "rpm": 735.2941176470588,
+        "magazine": 30,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18010000018",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18010000021": {
+        "name": "SCAR-H",
+        "rpm": 584.7953216374269,
+        "magazine": 20,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18010000021",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18010000023": {
+        "name": "G3",
+        "rpm": 532.8596802841918,
+        "magazine": 20,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18010000023",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18010000024": {
+        "name": "PTR-32",
+        "rpm": 632.2444678609062,
+        "magazine": 20,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18010000024",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18010000031": {
+        "name": "CAR-15",
+        "rpm": 632.2444678609062,
+        "magazine": 30,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18010000031",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18010000037": {
+        "name": "AS-Val",
+        "rpm": 972.4473257698542,
+        "magazine": 45,
+        "vertical_multiplier": 0.65,
+        "horizontal_multiplier": 0.65,
+        "stability_multiplier": 1,
+        "base_vertical_px": 10,
+        "base_horizontal_px": 10,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1.4,
+        "gain_y": 1.45,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18010000037",
+        "linked_axes": false,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18010000038": {
+        "name": "腾龙",
+        "rpm": 705.8823529411765,
+        "magazine": 30,
+        "vertical_multiplier": 0.83,
+        "horizontal_multiplier": 0.4,
+        "stability_multiplier": 1,
+        "base_vertical_px": 10,
+        "base_horizontal_px": 10,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1.5,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18010000038",
+        "linked_axes": false,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18010000040": {
+        "name": "K437",
+        "rpm": 780.2340702210663,
+        "magazine": 30,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18010000040",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18010000042": {
+        "name": "KC17",
+        "rpm": 740.00074000074,
+        "magazine": 30,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18010000042",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18010000043": {
+        "name": "MK47",
+        "rpm": 625.0,
+        "magazine": 40,
+        "vertical_multiplier": 0.64,
+        "horizontal_multiplier": 0.64,
+        "stability_multiplier": 1,
+        "base_vertical_px": 10,
+        "base_horizontal_px": 10,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 3,
+        "gain_y": 3,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18010000043",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18010000044": {
+        "name": "MCX-LT",
+        "rpm": 840.3361344537815,
+        "magazine": 30,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18010000044",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18010000045": {
+        "name": "AR57",
+        "rpm": 900.0090000900009,
+        "magazine": 50,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18010000045",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18010000049": {
+        "name": "RM277",
+        "rpm": 550.4587155963303,
+        "magazine": 30,
+        "vertical_multiplier": 0.69,
+        "horizontal_multiplier": 0.69,
+        "stability_multiplier": 1,
+        "base_vertical_px": 10,
+        "base_horizontal_px": 10,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 2,
+        "gain_y": 3,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18010000049",
+        "linked_axes": false,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18010000051": {
+        "name": "MDR突击步枪",
+        "rpm": 650.0541711809318,
+        "magazine": 30,
+        "vertical_multiplier": 0.75,
+        "horizontal_multiplier": 0.75,
+        "stability_multiplier": 1,
+        "base_vertical_px": 10,
+        "base_horizontal_px": 10,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1.5,
+        "gain_y": 2.2,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18010000051",
+        "linked_axes": false,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18010000052": {
+        "name": "AN94突击步枪",
+        "rpm": 600.0,
+        "magazine": 30,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18010000052",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18020000001": {
+        "name": "MP5",
+        "rpm": 819.672131147541,
+        "magazine": 50,
+        "vertical_multiplier": 0.8,
+        "horizontal_multiplier": 0.8,
+        "stability_multiplier": 1,
+        "base_vertical_px": 6,
+        "base_horizontal_px": 7,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 0.5,
+        "gain_y": 1.2,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18020000001",
+        "linked_axes": false,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18020000002": {
+        "name": "P90",
+        "rpm": 898.2035928143713,
+        "magazine": 50,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18020000002",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18020000003": {
+        "name": "Vector",
+        "rpm": 1090.909090909091,
+        "magazine": 24,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18020000003",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18020000004": {
+        "name": "UZI",
+        "rpm": 780.2340702210663,
+        "magazine": 32,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18020000004",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18020000005": {
+        "name": "野牛",
+        "rpm": 659.3406593406594,
+        "magazine": 32,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18020000005",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18020000006": {
+        "name": "SMG-45",
+        "rpm": 604.8387096774194,
+        "magazine": 25,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18020000006",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18020000008": {
+        "name": "SR-3M",
+        "rpm": 747.1980074719801,
+        "magazine": 30,
+        "vertical_multiplier": 1.04,
+        "horizontal_multiplier": 1.04,
+        "stability_multiplier": 1,
+        "base_vertical_px": 7,
+        "base_horizontal_px": 8,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18020000008",
+        "linked_axes": false,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 500
+        }
+      },
+      "df-18020000009": {
+        "name": "勇士",
+        "rpm": 700.1166861143524,
+        "magazine": 30,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18020000009",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18020000010": {
+        "name": "MP7",
+        "rpm": 950.0134585239957,
+        "magazine": 20,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18020000010",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18020000011": {
+        "name": "QCQ171",
+        "rpm": 763.3587786259542,
+        "magazine": 30,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18020000011",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18020000012": {
+        "name": "MK4",
+        "rpm": 872.0930232558139,
+        "magazine": 48,
+        "vertical_multiplier": 0.68,
+        "horizontal_multiplier": 0.68,
+        "stability_multiplier": 1,
+        "base_vertical_px": 10,
+        "base_horizontal_px": 10,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1.2,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18020000012",
+        "linked_axes": false,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18030000001": {
+        "name": "M1014霰弹枪",
+        "rpm": 260.8695652173913,
+        "magazine": 7,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18030000001",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18030000002": {
+        "name": "S12K霰弹枪",
+        "rpm": 300.0,
+        "magazine": 6,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18030000002",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18030000004": {
+        "name": "M870霰弹枪",
+        "rpm": 74.07407407407408,
+        "magazine": 6,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18030000004",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18030000005": {
+        "name": "725双管霰弹枪",
+        "rpm": 375.0,
+        "magazine": 2,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18030000005",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18030000006": {
+        "name": "FS-12霰弹枪",
+        "rpm": 300.0,
+        "magazine": 6,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18030000006",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18040000001": {
+        "name": "PKM",
+        "rpm": 668.8963210702341,
+        "magazine": 75,
+        "vertical_multiplier": 1.01,
+        "horizontal_multiplier": 1.01,
+        "stability_multiplier": 1,
+        "base_vertical_px": 10,
+        "base_horizontal_px": 9,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 0.9,
+        "gain_y": 1.01,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18040000001",
+        "linked_axes": false,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18040000002": {
+        "name": "M249",
+        "rpm": 858.3690987124463,
+        "magazine": 125,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18040000002",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18040000003": {
+        "name": "M250",
+        "rpm": 550.4587155963303,
+        "magazine": 125,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18040000003",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18040000004": {
+        "name": "QJB201",
+        "rpm": 785.3403141361257,
+        "magazine": 125,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18040000004",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18050000002": {
+        "name": "Mini-14",
+        "rpm": 589.9705014749262,
+        "magazine": 10,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18050000002",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18050000003": {
+        "name": "VSS",
+        "rpm": 480.0,
+        "magazine": 10,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18050000003",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18050000004": {
+        "name": "SVD",
+        "rpm": 300.0,
+        "magazine": 10,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18050000004",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18050000005": {
+        "name": "M14",
+        "rpm": 727.2727272727273,
+        "magazine": 30,
+        "vertical_multiplier": 0.64,
+        "horizontal_multiplier": 0.85,
+        "stability_multiplier": 0.71,
+        "base_vertical_px": 10,
+        "base_horizontal_px": 10,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 2.4,
+        "gain_y": 3.05,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18050000005",
+        "linked_axes": false,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18050000006": {
+        "name": "SKS",
+        "rpm": 510.2040816326531,
+        "magazine": 10,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18050000006",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18050000007": {
+        "name": "SR25",
+        "rpm": 364.0776699029126,
+        "magazine": 20,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18050000007",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18050000008": {
+        "name": "SR9",
+        "rpm": 260.8695652173913,
+        "magazine": 10,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18050000008",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18050000031": {
+        "name": "PSG-1",
+        "rpm": 300.0,
+        "magazine": 10,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18050000031",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18050000032": {
+        "name": "Marlin杠杆步枪",
+        "rpm": 100.0,
+        "magazine": 10,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18050000032",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18050000033": {
+        "name": "SVCH",
+        "rpm": 600.0,
+        "magazine": 20,
+        "vertical_multiplier": 0.72,
+        "horizontal_multiplier": 0.72,
+        "stability_multiplier": 1,
+        "base_vertical_px": 10,
+        "base_horizontal_px": -5,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 5.3,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18050000033",
+        "linked_axes": false,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18060000007": {
+        "name": "SV98",
+        "rpm": 44.44444444444444,
+        "magazine": 7,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 10,
+        "base_horizontal_px": 10,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18060000007",
+        "linked_axes": false,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18060000008": {
+        "name": "R93",
+        "rpm": 55.55555555555555,
+        "magazine": 10,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18060000008",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18060000009": {
+        "name": "M700",
+        "rpm": 48.0,
+        "magazine": 7,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 10,
+        "base_horizontal_px": 10,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18060000009",
+        "linked_axes": false,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "enabled": true,
+          "velocity_mps": 931,
+          "zero_m": 0,
+          "distance_m": 300,
+          "body_px": 0,
+          "vfov_deg": 30,
+          "scale": 1.7,
+          "ads_ms": 300,
+          "lead_scale": 0
+        }
+      },
+      "df-18060000011": {
+        "name": "AWM",
+        "rpm": 35.294117647058826,
+        "magazine": 5,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 10,
+        "base_horizontal_px": 10,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18060000011",
+        "linked_axes": false,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "enabled": true,
+          "velocity_mps": 1024,
+          "zero_m": 0,
+          "distance_m": 300,
+          "body_px": 0,
+          "vfov_deg": 30,
+          "scale": 1.7,
+          "ads_ms": 480
+        }
+      },
+      "df-18060000033": {
+        "name": "M82",
+        "rpm": 100.0,
+        "magazine": 5,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18060000033",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18070000002": {
+        "name": "QSZ92G",
+        "rpm": 375.0,
+        "magazine": 15,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18070000002",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18070000003": {
+        "name": ".357左轮",
+        "rpm": 181.8181818181818,
+        "magazine": 6,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18070000003",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18070000004": {
+        "name": "沙漠之鹰",
+        "rpm": 206.89655172413794,
+        "magazine": 7,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18070000004",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18070000005": {
+        "name": "G18",
+        "rpm": 1171.875,
+        "magazine": 17,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18070000005",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18070000006": {
+        "name": "93R",
+        "rpm": 375.0,
+        "magazine": 12,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18070000006",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18070000010": {
+        "name": "G17",
+        "rpm": 461.53846153846155,
+        "magazine": 17,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18070000010",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18070000033": {
+        "name": "M1911",
+        "rpm": 372.67080745341616,
+        "magazine": 7,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18070000033",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      },
+      "df-18150000001": {
+        "name": "复合弓",
+        "rpm": 181.8181818181818,
+        "magazine": 1,
+        "vertical_multiplier": 1,
+        "horizontal_multiplier": 1,
+        "stability_multiplier": 1,
+        "base_vertical_px": 0,
+        "base_horizontal_px": 0,
+        "px_per_count_x": 0.5163333333333333,
+        "px_per_count_y": 0.5245,
+        "gain_x": 1,
+        "gain_y": 1,
+        "vertical_curve": [],
+        "horizontal_curve": [],
+        "tests": [],
+        "baseline_id": "18150000001",
+        "linked_axes": true,
+        "curve_reference": {
+          "vertical_multiplier": 1,
+          "horizontal_multiplier": 1
+        },
+        "ballistics": {
+          "velocity_mps": 800
+        }
+      }
+    },
+    "slots": {
+      "1": "df-18050000005",
+      "2": "df-18060000009"
+    },
+    "shared_drop": {
+      "enabled": true,
+      "zero_m": 0,
+      "distance_m": 300,
+      "body_px": 0,
+      "vfov_deg": 30,
+      "scale": 0.4
+    }
+  },
+  "auto_flash": {
+    "enabled": true,
+    "min_height_px": 80
   }
 }

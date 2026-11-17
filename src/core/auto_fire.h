@@ -3,6 +3,8 @@
 #include <cmath>
 #include <cstdint>
 
+#include "core/ballistics.h"
+
 // Operator preferences, independent of aim-law gains. Confidence/inset are
 // conservative starting preferences, not a measured game accuracy guarantee.
 struct AutoFireConfig {
@@ -16,24 +18,33 @@ struct FireDetection {
     float cx=0,cy=0,w=0,h=0,aim_x=0,aim_y=0,confidence=0;
     float sigma_x=0,sigma_y=0;
     bool enemy=false,ai=false,body=false,continuous_hip=false;
+    uint64_t ballistic_selection=0;
+    uint64_t cs2_faction=0;
+    bool ballistic_enabled=false;
+    float ballistic_distance_m=0,ballistic_lift=0;
+    float tracking_height_px=0,tracking_lead_ms=0,tracking_lead=0;
+    float reticle_x=0,reticle_y=0;
 };
 struct FireFrame {
     FireDetection box;
     uint64_t epoch=0;
-    bool valid=false,armed=false,continuous_hip=false;
+    bool valid=false,armed=false,continuous_hip=false,ballistic_ready=true,ads_ready=true;
     double age_ms=0,period_ms=20;
     float shift_x=0,shift_y=0;
     float observed_shift_x=0,observed_shift_y=0;
     float reference_x=0,reference_y=0;
 };
-enum class FireReason { Disabled,Disarmed,NoTarget,Stale,Class,Confidence,Alignment,Confirming,Ready };
+enum class FireReason { Disabled,Disarmed,AdsSettling,NoTarget,Stale,Class,Confidence,BallisticRange,Alignment,Confirming,Ready,BurstPause };
 inline const char* fire_reason(FireReason r){
     switch(r){
         case FireReason::Disabled:return "disabled";case FireReason::Disarmed:return "disarmed";
+        case FireReason::AdsSettling:return "ads_settling";
         case FireReason::NoTarget:return "no_target";case FireReason::Stale:return "stale";
         case FireReason::Class:return "class";case FireReason::Confidence:return "confidence";
+        case FireReason::BallisticRange:return "ballistic_range";
         case FireReason::Alignment:return "alignment";case FireReason::Confirming:return "confirming";
         case FireReason::Ready:return "ready";
+        case FireReason::BurstPause:return "burst_pause";
     }return "disabled";
 }
 struct FireDecision { bool would_fire=false,press=false; FireReason reason=FireReason::Disabled; };
@@ -55,6 +66,7 @@ public:
             return reject(FireReason::Disabled);
         if(!c.enabled)return reject(FireReason::Disabled);
         if(!f.armed||(f.continuous_hip&&!c.hip_enabled))return reject(FireReason::Disarmed);
+        if(!f.ads_ready)return reject(FireReason::AdsSettling);
         if(!f.valid||f.box.sequence==0||f.box.continuous_hip!=f.continuous_hip)
             return reject(FireReason::NoTarget);
         // Two capture periods bound post-publication age; no aim keep-alive.
@@ -62,6 +74,7 @@ public:
            f.age_ms<0||f.age_ms>=2*f.period_ms)return reject(FireReason::Stale);
         if(!f.box.enemy&&!(c.allow_ai&&f.box.ai))return reject(FireReason::Class);
         if(!std::isfinite(f.box.confidence)||f.box.confidence<c.min_confidence)return reject(FireReason::Confidence);
+        if(!f.ballistic_ready)return reject(FireReason::BallisticRange);
         const auto& b=f.box;
         // Three innovation standard deviations are an uncertainty guard, not a
         // calibrated probability bound. Signed inset and the body-only scale

@@ -61,6 +61,8 @@ void law_tick(const LawIn& in, LawOut& out) {
     static auto last_press=std::chrono::steady_clock::now()-std::chrono::hours(1);
     static float rem_x=0,rem_y=0;
     static float int_x=0,int_y=0;
+    static float previous_x=0,previous_y=0,derivative_x=0,derivative_y=0;
+    static bool derivative_ready=false;
     static float w_state=0;
     static uint64_t last_epoch=0;
     static bool last_ads=false;
@@ -68,6 +70,7 @@ void law_tick(const LawIn& in, LawOut& out) {
     static bool hip_latched=false, previous_middle=true;
     bool tracking=false;
     bool hip_continuous=false;
+    bool derivative_active=false;
 
     auto now=std::chrono::steady_clock::now();
     bool left=in.btns&LEFT_KEY, right=in.btns&RIGHT_KEY, side=in.btns&SIDE_KEY;
@@ -82,7 +85,7 @@ void law_tick(const LawIn& in, LawOut& out) {
         had_recoil_reference=has_recoil_reference;
     }
     g_ads_down.store(ads);
-    if(ads!=last_ads){rem_x=rem_y=int_x=int_y=w_state=0;last_ads=ads;}
+    if(ads!=last_ads){rem_x=rem_y=int_x=int_y=w_state=0;derivative_ready=false;last_ads=ads;}
     // 账本→像素比例 (逐轴有效增益) 与账本来源都随输出模式 (io/pad_output.h):
     //   hid 的 px/count = s_hid_now, pad 的是有效满偏屏速换算
     const LedgerPxScale sc=own_motion_scale();
@@ -100,6 +103,7 @@ void law_tick(const LawIn& in, LawOut& out) {
     if(hip_latched!=was_latched){
         last_press=now-std::chrono::milliseconds(KEEP_ALIVE_MS+1);
         rem_x=rem_y=int_x=int_y=w_state=0;
+        derivative_ready=false;
         std::cout<<"[HIP_TRACK] "<<(hip_latched?"on":"off")<<std::endl;
     }
 
@@ -125,14 +129,18 @@ void law_tick(const LawIn& in, LawOut& out) {
         if (aiming) {
             float px,py,vx,vy,le,cs;bool valid;
             std::chrono::steady_clock::time_point tp;
-            float ax_e,ay_e,last_dt,last_alpha,last_beta;
+            float ax_e,ay_e,last_dt,last_alpha,last_beta,ballistic_lift,tracking_lead,reticle_x,reticle_y;
             uint64_t epoch;
             SourceStamp source;
             { std::lock_guard<std::mutex> lk(g_target.mtx);
               px=g_target.px;py=g_target.py;vx=g_target.vx;vy=g_target.vy;
               le=g_target.l_est_ms;cs=g_target.cs;
               source=g_target.source;
-              valid=g_target.valid&&(!hip_continuous||g_target.fire.enemy)&&
+              ballistic_lift=ads?g_target.fire.ballistic_lift:0;
+              tracking_lead=ads?g_target.fire.tracking_lead:0;
+              reticle_x=g_target.fire.reticle_x;reticle_y=g_target.fire.reticle_y;
+              valid=g_target.valid&&g_target.fire.ballistic_selection==g_ballistic_selection.load()&&
+                  (!hip_continuous||g_target.fire.enemy)&&
                   (!g_target.ads_only||ads)&&source_fresh(source,g_pc_source_epoch.load(),
                   std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count());tp=g_target.t_pub;
               ax_e=g_target.ax_e;ay_e=g_target.ay_e;
@@ -141,18 +149,25 @@ void law_tick(const LawIn& in, LawOut& out) {
               last_beta=g_target.last_beta; }
             if(epoch!=last_epoch){
                 rem_x=rem_y=int_x=int_y=w_state=0;
+                derivative_ready=false;
                 last_epoch=epoch;
             }
             double age=elapsed_ms(now,tp);
             if (valid&&age<TARGET_STALE_MS) {
                 const float max_v=g_max_v.load(), fov_r=g_fov_radius.load()/source.pixels_per_unit;
                 // pad: 逐轴速度帽 = 该轴有效满偏屏速 (注入打满即该轴满偏行程);
-                //   spd 调大抬帽, 封顶在热参 -x。hid 两轴同为 -x
+                //   spd 调大抬帽。-x 限制积分和估计器所用的速度，输出可独立限幅。
                 //   (max_vx==max_vy → 下方算式与单帽逐位相同)
                 float max_vx=max_v, max_vy=max_v;
+                const float output_limit=g_aim_output_limit.load();
+                float out_max_x=output_limit>0?output_limit:max_v, out_max_y=out_max_x;
                 if (in.pad) {
-                    max_vx=std::min(max_v,gain_pad_eff(spd_axis(ads,0))/1000.0f);
-                    max_vy=std::min(max_v,gain_pad_eff(spd_axis(ads,1))/1000.0f);
+                    const float axis_x=gain_pad_eff(spd_axis(ads,0))/1000.0f;
+                    const float axis_y=gain_pad_eff(spd_axis(ads,1))/1000.0f;
+                    max_vx=std::min(max_v,axis_x);
+                    max_vy=std::min(max_v,axis_y);
+                    out_max_x=std::min(out_max_x,axis_x);
+                    out_max_y=std::min(out_max_y,axis_y);
                 }
                 float Lc=le*PRED_L_COMP;
                 auto cp=own_motion_ledger().at(shift_ms(tp,-(double)Lc));
@@ -167,18 +182,22 @@ void law_tick(const LawIn& in, LawOut& out) {
                 float eps_y=ay_e*last_dt*(last_alpha/b-0.5f);
                 float vffx=vx+eps_x, vffy=vy+eps_y;
                 float W=(float)age+Lc;
-                float ex=px+vffx*W+0.5f*ax_e*W*W-ifx-reference.x/source.pixels_per_unit;
-                float ey=py+vffy*W+0.5f*ay_e*W*W-ify-reference.y/source.pixels_per_unit;
+                const float measurement_x=px+vffx*W+0.5f*ax_e*W*W-ifx;
+                const float measurement_y=py+vffy*W+0.5f*ay_e*W*W-ify;
+                float ex=measurement_x-reference.x/source.pixels_per_unit-reticle_x+tracking_lead;
+                float ey=measurement_y-reference.y/source.pixels_per_unit-reticle_y-ballistic_lift;
                 float r=std::hypot(ex,ey);
                 float L=std::max(1.0f,le);
                 float response=response_preference(ads,g_response_scale.load(),g_hip_response_scale.load());
                 float wn=(90.0f-FF_PM_DEG)*3.14159265358979f/180.0f/L*response;
-                float kp=2.0f*FF_ZETA*wn;
-                float ki=wn*wn;
+                const float p_scale=response_preference(ads,g_p_scale.load(),g_hip_p_scale.load());
+                const float i_scale=response_preference(ads,g_i_scale.load(),g_hip_i_scale.load());
+                float kp=2.0f*FF_ZETA*wn*p_scale;
+                float ki=wn*wn*i_scale;
                 float gate=FF_I_GATE/(FF_I_GATE+r);
                 float cap=response_preference(ads,g_integral_cap_scale.load(),g_hip_integral_cap_scale.load());
-                float i_lim_x=cap*FF_I_FRAC*max_vx/std::max(ki,1e-9f);
-                float i_lim_y=cap*FF_I_FRAC*max_vy/std::max(ki,1e-9f);
+                float i_lim_x=ki>0?cap*FF_I_FRAC*max_vx/std::max(ki,1e-9f):0;
+                float i_lim_y=ki>0?cap*FF_I_FRAC*max_vy/std::max(ki,1e-9f):0;
                 int_x=std::clamp(int_x,-i_lim_x,i_lim_x);
                 int_y=std::clamp(int_y,-i_lim_y,i_lim_y);
                 float vx_u=kp*ex+ki*int_x;
@@ -205,9 +224,27 @@ void law_tick(const LawIn& in, LawOut& out) {
                 float ff_eff=FF_GAIN_VAL*response_preference(ads,g_feedforward_scale.load(),g_hip_feedforward_scale.load())*ff_gate*gap_scale;
                 vx_u+=ff_eff*vffx;
                 vy_u+=ff_eff*vffy;
+                const float d_scale=response_preference(ads,g_d_scale.load(),g_hip_d_scale.load());
+                if(d_scale>0&&gap_scale>0){
+                    if(derivative_ready){
+                        // Filter the measured relative motion over one observation interval.
+                        // Offsets from recoil and ballistics stay out of the derivative.
+                        const float interval=std::max(TICK_MS,frame_dt)+TICK_MS;
+                        derivative_x+=(measurement_x-previous_x-TICK_MS*derivative_x)/interval;
+                        derivative_y+=(measurement_y-previous_y-TICK_MS*derivative_y)/interval;
+                        const float kd=2.0f*FF_ZETA*d_scale*gap_scale;
+                        vx_u+=kd*derivative_x;
+                        vy_u+=kd*derivative_y;
+                    }else{
+                        derivative_x=derivative_y=0;
+                    }
+                    previous_x=measurement_x;
+                    previous_y=measurement_y;
+                    derivative_active=true;
+                }
                 const float strength=g_aim_output_scale.load();
-                float vcx=strength*std::clamp(vx_u,-max_vx,max_vx);
-                float vcy=strength*std::clamp(vy_u,-max_vy,max_vy);
+                float vcx=strength*std::clamp(vx_u,-out_max_x,out_max_x);
+                float vcy=strength*std::clamp(vy_u,-out_max_y,out_max_y);
                 if (in.pad) { out.vx=vcx; out.vy=vcy; }   // 缝合: pad 交付期望速度
                 else {
                     // hid 落点: 每轴有效 s = 基数×100/spd_axis — 调大 spd = s 变小
@@ -221,6 +258,7 @@ void law_tick(const LawIn& in, LawOut& out) {
         } else { rem_x=rem_y=0; int_x=int_y=0; }
     }
 
+    derivative_ready=derivative_active;
     g_hip_continuous.store(hip_continuous);
     g_aim_tracking.store(tracking);
     if(!tracking)w_state=0;

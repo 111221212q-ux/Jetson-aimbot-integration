@@ -7,7 +7,7 @@ in[pc-416-mode.md](pc-416-mode.md). The following native640 details describe the
 
 
 The Windows sender copies a central640×640 region from a native2560×1440 DXGI
-desktop surface into a GPU staging texture before CPU readback. Pixel coordinates
+desktop surface into one of three staging textures before CPU readback. Pixel coordinates
 are x=960…1599,y=400…1039. BGRA→BGR removes alpha only: there is no resizing,
 chroma subsampling, quantization or lossy video encoding. The remaining desktop is
 not transmitted. Detection uses the existing640 FP16 engine and label contract.
@@ -55,6 +55,13 @@ interfaces. The sender's auto-profile queries use the existing console on8765.
 
 ## Pipeline and bounds
 
+DXGI desktop frames are released after scheduling the GPU copy. The capture
+thread polls staging textures without waiting for the GPU and publishes the newest
+completed frame. A full staging pool skips the incoming capture and reuses a
+texture only when its copy has completed. A half-millisecond high-resolution
+timer polls pending copies between desktop updates, keeping frame delivery
+independent of the next presentation.
+
 The immutable capture slot, encoded slot and Nano decoded slot each retain only
 their newest frame. Four independent160-row stripes use reversible B−G/G/R−G
 decorrelation and horizontal modulo256 differences, followed by zstd level1.
@@ -72,7 +79,8 @@ The receiver checks game identity, geometry, lengths, monotonic sequence, fixed
 negotiated clock mapping, bounded decompression and reconstructed CRC before ACK.
 
 The sender uses DXGI LastPresentTime/QPC; eight PING samples select the minimum
-RTT clock-offset estimate. It resynchronizes at least every0.5 seconds and reports uncertainty.
+RTT clock-offset estimate. After the initial negotiation, it distributes the eight
+samples across frame exchanges at a nominal half-second cadence and reports uncertainty.
 Only up to10ms uncertainty is accepted. One unacknowledged frame bounds queued
 network work. A partial I/O operation times out after one second; target expiry
 does not wait for this I/O timeout.

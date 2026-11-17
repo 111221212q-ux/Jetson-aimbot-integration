@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "name": "CS2 · YOLO26m · 416",
-  "engine": "engine/cs2-yolo26m-416-5587e8963f0b1efb.engine",
+  "name": "CS2 · YOLO26s · 640",
+  "engine": "engine/cs2-yolo26s-640-402f839e29ce6d24.engine",
   "labels": [
     "ct_head",
     "ct_body",
@@ -14,17 +14,25 @@
       "y_percent": 50
     },
     {
+      "label": "ct_head",
+      "y_percent": 50
+    },
+    {
+      "label": "ct_body",
+      "y_percent": 50
+    },
+    {
       "label": "t_body",
-      "y_percent": 65
+      "y_percent": 50
     }
   ],
   "preprocess": "crop",
-  "confidence": 0.25,
-  "fov": 150,
+  "confidence": 0.4,
+  "fov": 1000,
   "delay_ms": 60,
   "speed": [
-    100,
-    100
+    202,
+    194
   ],
   "ads_speed": [
     100,
@@ -39,8 +47,8 @@
     "height": 1080,
     "pc": {
       "game": "cs2",
-      "input_size": 416,
-      "crop_size": 932,
+      "input_size": 640,
+      "crop_size": 1280,
       "port": 18804,
       "desktop_width": 2560,
       "desktop_height": 1440,
@@ -50,15 +58,15 @@
     }
   },
   "contract": {
-    "sha256": "5587e8963f0b1efbcce4fcac8e9827e578d0f0920a0e6e61fc27b2c9c4256101",
+    "sha256": "402f839e29ce6d24c8ce332bd229356ebd61fd4ce548965f8d6cc797cbc87db8",
     "tensorrt": "10.3.0",
     "input": {
       "name": "images",
       "shape": [
         1,
         3,
-        416,
-        416
+        640,
+        640
       ],
       "dtype": "DataType.FLOAT"
     },
@@ -73,19 +81,73 @@
     },
     "output_format": "end2end"
   },
-  "aim_key": "any",
+  "aim_key": "both",
   "output_format": "end2end",
   "model_source": {
-    "description": "CS2 · YOLO26m · 416 · CT/T头部和身体；默认沿用原目标阵营",
-    "file": "CS2_416_v26m.onnx",
-    "onnx_sha256": "7825aabc09886f1867bcf600017ec463e875f7af3856593c6d308ed50437d221",
+    "file": "CS2_640_v26s.onnx",
+    "onnx_sha256": "8fa66c37ededb99d869c4e1e5d8181f98e78db0812058e1d44ddaec66715d70b",
+    "description": "CS2 · YOLO26s · 640 · CT/T 头部和身体 · 1280→640 抓屏",
     "class_mapping": {
       "0": "ct_head",
       "1": "ct_body",
       "2": "t_head",
       "3": "t_body"
+    }
+  },
+  "tracking": {
+    "middle_hip_toggle": true,
+    "fast_association": true
+  },
+  "auto_fire": {
+    "enabled": true,
+    "inset": -0.5,
+    "body_scale": 2,
+    "observe_only": false,
+    "burst_wait_ms": 500
+  },
+  "control": {
+    "response_scale": 0.6,
+    "integral_cap_scale": 0.02,
+    "feedforward_scale": 0.3,
+    "hip_response_scale": 0.6,
+    "hip_integral_cap_scale": 0.02,
+    "hip_feedforward_scale": 0.3,
+    "micro_enabled": false,
+    "micro_strength": 20
+  },
+  "calibration": {
+    "scene": "CS2 练习地图 · 普通视角",
+    "engine": "engine/cs2-yolo26m-416-5587e8963f0b1efb.engine",
+    "source": "pc",
+    "input": [
+      416,
+      416
+    ],
+    "native_crop": 932,
+    "hip": {
+      "source_px_per_count": [
+        0.6596666666666666,
+        0.6875
+      ],
+      "controller_px_per_count": [
+        0.49474999999999997,
+        0.515625
+      ],
+      "speed": [
+        202,
+        194
+      ],
+      "per_axis_segments": {
+        "X": 4,
+        "Y": 4
+      },
+      "channel_delay_ms": 16.9
     },
-    "original_names": "{0: '警头', 1: '警头身', 2: '匪头', 3: '匪头身'}",
-    "verification": "Nano FP16 conversion/contract and numerical fixture checks; no labeled gameplay accuracy evaluation."
+    "coordinate_scale": 1.3333333333333333,
+    "speed": [
+      202,
+      194
+    ],
+    "measurement_pid": 65518
   }
 }

@@ -10,6 +10,16 @@ import cv2
 import numpy as np
 from pc_geometry import geometry
 
+STAGING_BUFFER_COUNT = 3
+# Poll sub-millisecond copies without a scheduler-quantized Sleep or a GPU wait.
+READBACK_POLL_US = 500
+CREATE_WAITABLE_TIMER_HIGH_RESOLUTION = 0x2
+TIMER_MODIFY_STATE_AND_SYNCHRONIZE = 0x100002
+D3D11_MAP_READ = 1
+D3D11_MAP_FLAG_DO_NOT_WAIT = 0x100000
+DXGI_ERROR_WAS_STILL_DRAWING = 0x887A000A
+DXGI_ERROR_WAIT_TIMEOUT = 0x887A0027
+
 class GUID(C.Structure):
     _fields_=[('data',C.c_ubyte*16)]
     def __init__(self,value):super().__init__((C.c_ubyte*16).from_buffer_copy(uuid.UUID(value).bytes_le))
@@ -40,6 +50,14 @@ def check(result):
     if result<0:raise OSError(f'DXGI HRESULT0x{result&0xffffffff:08x}')
 
 kernel=C.WinDLL('kernel32')
+kernel.CreateWaitableTimerExW.argtypes=(C.c_void_p,W.LPCWSTR,W.DWORD,W.DWORD)
+kernel.CreateWaitableTimerExW.restype=W.HANDLE
+kernel.SetWaitableTimer.argtypes=(W.HANDLE,C.POINTER(C.c_int64),W.LONG,C.c_void_p,C.c_void_p,W.BOOL)
+kernel.SetWaitableTimer.restype=W.BOOL
+kernel.WaitForSingleObject.argtypes=(W.HANDLE,W.DWORD)
+kernel.WaitForSingleObject.restype=W.DWORD
+kernel.CloseHandle.argtypes=(W.HANDLE,)
+kernel.CloseHandle.restype=W.BOOL
 frequency=C.c_int64();kernel.QueryPerformanceFrequency(C.byref(frequency))
 def clock_us():
     counter=C.c_int64();kernel.QueryPerformanceCounter(C.byref(counter))
@@ -50,6 +68,10 @@ class Capture:
         geometry(size,crop_size)
         if min(desktop)<crop_size:raise ValueError('Desktop is smaller than centre crop')
         self.pointers=[];self.size=size;self.crop_size=crop_size;self.resize=None
+        self._free_staging=[]
+        self._pending=[]
+        self._last_read_us=0
+        self._poll_timer=None
         try:
             factory=C.c_void_p();dxgi=C.WinDLL('dxgi')
             dxgi.CreateDXGIFactory1.argtypes=[C.POINTER(GUID),C.POINTER(C.c_void_p)]
@@ -87,45 +109,88 @@ class Capture:
                 from pc_resize import AreaResize
                 self.resize=AreaResize(self.device,self.context,crop_size,size)
             texture_desc=TextureDesc(size,size,1,1,28 if self.resize else 87,SampleDesc(1,0),3,0,0x20000,0)
-            self.staging=C.c_void_p()
-            check(method(self.device,5,C.c_long,C.POINTER(TextureDesc),C.c_void_p,C.POINTER(C.c_void_p))(
-                self.device,C.byref(texture_desc),None,C.byref(self.staging)))
-            self.pointers.append(self.staging)
+            create_texture=method(self.device,5,C.c_long,C.POINTER(TextureDesc),C.c_void_p,C.POINTER(C.c_void_p))
+            for _ in range(STAGING_BUFFER_COUNT):
+                staging=C.c_void_p()
+                check(create_texture(self.device,C.byref(texture_desc),None,C.byref(staging)))
+                self.pointers.append(staging)
+                self._free_staging.append(staging)
+            self.staging=self._free_staging[0]
             self.acquire=method(self.duplicate,8,C.c_long,W.UINT,C.POINTER(FrameInfo),C.POINTER(C.c_void_p))
             self.release_frame=method(self.duplicate,14,C.c_long)
             self.copy=method(self.context,46,None,C.c_void_p,W.UINT,W.UINT,W.UINT,W.UINT,
                              C.c_void_p,W.UINT,C.POINTER(Box))
             self.map=method(self.context,14,C.c_long,C.c_void_p,W.UINT,W.UINT,W.UINT,C.POINTER(Mapped))
             self.unmap=method(self.context,15,None,C.c_void_p,W.UINT)
+            self._poll_timer=kernel.CreateWaitableTimerExW(None,None,CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                                          TIMER_MODIFY_STATE_AND_SYNCHRONIZE)
         except BaseException:
             self.close();raise
 
     def next(self,timeout_ms=20):
+        ready=self._read_latest()
+        if ready is not None:
+            return ready
+        acquire_timeout=timeout_ms
+        if self._pending:
+            acquire_timeout=0 if self._poll_timer else min(timeout_ms,1)
+        self._queue_next(acquire_timeout)
+        ready=self._read_latest()
+        if ready is not None or not self._pending or not self._poll_timer or not timeout_ms:
+            return ready
+        delay=C.c_int64(-READBACK_POLL_US*10)  # Relative due time in 100 ns units.
+        if kernel.SetWaitableTimer(self._poll_timer,C.byref(delay),0,None,None,False):
+            kernel.WaitForSingleObject(self._poll_timer,1)
+        return self._read_latest()
+
+    def _queue_next(self,timeout_ms):
         info=FrameInfo();resource=C.c_void_p();texture=C.c_void_p()
         result=self.acquire(self.duplicate,timeout_ms,C.byref(info),C.byref(resource))
-        if result&0xffffffff==0x887a0027:return None
+        if result&0xffffffff==DXGI_ERROR_WAIT_TIMEOUT:return
         check(result)
         try:
-            if not info.present or not info.accumulated or info.protected:return None
+            if not info.present or not info.accumulated or info.protected or not self._free_staging:
+                return
             check(method(resource,0,C.c_long,C.POINTER(GUID),C.POINTER(C.c_void_p))(
                 resource,C.byref(GUID('6f15aaf2-d208-4e89-9ab4-489535d34f9c')),C.byref(texture)))
+            staging=self._free_staging.pop()
             if self.resize:
                 self.copy(self.context,self.resize.input,0,0,0,0,texture,0,C.byref(self.box))
                 resized=self.resize.run()
-                self.copy(self.context,self.staging,0,0,0,0,resized,0,None)
-            else:self.copy(self.context,self.staging,0,0,0,0,texture,0,C.byref(self.box))
-            mapped=Mapped();check(self.map(self.context,self.staging,0,1,0,C.byref(mapped)))
-            try:
-                memory=(C.c_ubyte*(mapped.row_pitch*self.size)).from_address(mapped.data)
-                bgra=np.ndarray((self.size,self.size,4),np.uint8,buffer=memory,strides=(mapped.row_pitch,4,1))
-                raw=cv2.cvtColor(bgra,cv2.COLOR_RGBA2BGR if self.resize else cv2.COLOR_BGRA2BGR).tobytes()
-            finally:self.unmap(self.context,self.staging,0)
+                self.copy(self.context,staging,0,0,0,0,resized,0,None)
+            else:self.copy(self.context,staging,0,0,0,0,texture,0,C.byref(self.box))
             captured=info.present*1000000//frequency.value
-            return raw,captured,clock_us()
+            self._pending.append((staging,captured))
         finally:
             release(texture);release(resource);check(self.release_frame(self.duplicate))
 
+    def _read_latest(self):
+        result=None
+        pending=[]
+        for staging,captured in reversed(self._pending):
+            mapped=Mapped()
+            hr=self.map(self.context,staging,0,D3D11_MAP_READ,D3D11_MAP_FLAG_DO_NOT_WAIT,C.byref(mapped))
+            if hr&0xffffffff==DXGI_ERROR_WAS_STILL_DRAWING:
+                pending.append((staging,captured))
+                continue
+            check(hr)
+            try:
+                if result is None and captured>self._last_read_us:
+                    memory=(C.c_ubyte*(mapped.row_pitch*self.size)).from_address(mapped.data)
+                    bgra=np.ndarray((self.size,self.size,4),np.uint8,buffer=memory,strides=(mapped.row_pitch,4,1))
+                    raw=cv2.cvtColor(bgra,cv2.COLOR_RGBA2BGR if self.resize else cv2.COLOR_BGRA2BGR).tobytes()
+                    self._last_read_us=captured
+                    result=(raw,captured,clock_us())
+            finally:
+                self.unmap(self.context,staging,0)
+                self._free_staging.append(staging)
+        self._pending=pending[::-1]
+        return result
+
     def close(self):
+        if self._poll_timer:
+            kernel.CloseHandle(self._poll_timer)
+            self._poll_timer=None
         if self.resize:self.resize.close();self.resize=None
         for pointer in reversed(self.pointers):release(pointer)
         self.pointers=[]

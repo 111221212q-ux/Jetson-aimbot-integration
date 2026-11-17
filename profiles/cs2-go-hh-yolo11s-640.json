@@ -1,0 +1,88 @@
+{
+  "schema": 1,
+  "name": "CS2 · GO HH YOLO11s · 640",
+  "engine": "engine/cs2-go-hh-yolo11s-640-74658f6862c85433.engine",
+  "labels": [
+    "ct_head",
+    "ct_body",
+    "t_head",
+    "t_body"
+  ],
+  "targets": [
+    {
+      "label": "t_head",
+      "y_percent": 50
+    },
+    {
+      "label": "t_body",
+      "y_percent": 65
+    }
+  ],
+  "preprocess": "crop",
+  "confidence": 0.25,
+  "fov": 150,
+  "delay_ms": 60,
+  "speed": [
+    100,
+    100
+  ],
+  "ads_speed": [
+    100,
+    100
+  ],
+  "capture": {
+    "device": "/dev/video0",
+    "format": "MJPG",
+    "fps": 30,
+    "source": "pc",
+    "width": 1920,
+    "height": 1080,
+    "pc": {
+      "game": "cs2",
+      "input_size": 640,
+      "crop_size": 1280,
+      "port": 18804,
+      "desktop_width": 2560,
+      "desktop_height": 1440,
+      "nominal_fps": 120,
+      "max_frame_age_ms": 60,
+      "cuda_graph": true
+    }
+  },
+  "contract": {
+    "sha256": "74658f6862c85433484f351c88d58a66cdd8d9922814d074064e2dc2d7d35292",
+    "tensorrt": "10.3.0",
+    "input": {
+      "name": "images",
+      "shape": [
+        1,
+        3,
+        640,
+        640
+      ],
+      "dtype": "DataType.FLOAT"
+    },
+    "output": {
+      "name": "output0",
+      "shape": [
+        1,
+        8,
+        8400
+      ],
+      "dtype": "DataType.FLOAT"
+    }
+  },
+  "aim_key": "any",
+  "output_format": "raw",
+  "model_source": {
+    "file": "GO_HH_20260430_v11s_640.onnx",
+    "onnx_sha256": "2dc7ce5b4657f8077f4a0b1984a5a658d35c62209bf340a89e90c8094218e6a6",
+    "description": "CS2 · GO HH YOLO11s · 640 · CT/T 头部和身体 · 1280→640 抓屏",
+    "class_mapping": {
+      "0": "ct_head",
+      "1": "ct_body",
+      "2": "t_head",
+      "3": "t_body"
+    }
+  }
+}

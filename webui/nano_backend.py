@@ -15,12 +15,13 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'scripts'))
 import models
 import recoil
+import nano_fan
 
 GAMES={'delta-force':('三角洲行动','DELTA FORCE'), 'cs2':('反恐精英 2','COUNTER-STRIKE 2'),
        'apex':('APEX 英雄','APEX LEGENDS'),'valorant':('无畏契约','VALORANT')}
 UNIT='jetson-aimbot-passthrough.service'
 VARIANTS={'delta-force':['delta-force-640','delta-force-1024','delta-force-yolo26-640','delta-force-yolo26-416'],
-          'cs2':['cs2-yolo26m-416','cs2-yolo26s-416','cs2-legacy640'],
+          'cs2':['cs2-yolo26m-416','cs2-yolo26s-416','cs2-yolo26s-640','cs2-go-hh-yolo11s-640','cs2-legacy640'],
           'apex':['apex-yolo11s-640','apex-yolo26m-416','apex-legacy640'],
           'valorant':['valorant-yolo26s-640','valorant-yolo26s-416','valorant-legacy640']}
 
@@ -56,7 +57,7 @@ class Console:
         return self.root/'profiles'/f'{game}.json'
 
     def profile(self,game):
-        return models.validate_profile(json.loads(self.path(game).read_text(encoding='utf-8')))
+        return models.read_profile(self.path(game))
 
     def service(self):
         try:
@@ -157,7 +158,8 @@ class Console:
             except (ValueError,TypeError):pass
         return {'games':entries,'service':service,'auto_fire':fire_status,'recoil_status':recoil_status,
                 'recoil_baselines':recoil.recoil_library.metadata(),
-                'pipeline':pipeline,'telemetry':self.telemetry(),
+                'apex_recoil_baselines':recoil.recoil_library.metadata('apex'),
+                'pipeline':pipeline,'telemetry':self.telemetry(),'fan':nano_fan.fan_state(self.command),
                 'fps':fps[-1] if fps else None,'logs':log,
                 'mouse':{'name':'Razer Basilisk V3','synapse':False,'identity_changed':changed,
                          'detail':('USB 名称 Razer Basilisk V3 · VID/PID 1532:0099。雷蛇功能协议尚未转发，部分雷蛇驱动接口会报错，暂不代表雷云可用。' if changed else '当前为通用鼠标透传，雷云功能协议尚未转发。')}}
@@ -167,6 +169,7 @@ class Console:
         previous_labels=set(p['labels'])
         switching=False;candidate=None
         allowed={'confidence','fov','delay_ms','speed','ads_speed','aim_key','control','targets','preprocess','model_variant','tracking','auto_fire','capture','recoil'}
+        if game=='delta-force':allowed.add('auto_flash')
         if not isinstance(changes,dict) or set(changes)-allowed:raise ValueError('配置包含不可修改字段')
         if 'model_variant' in changes:
             variant=changes['model_variant']
@@ -185,7 +188,7 @@ class Console:
                 if 'pc' in value and not isinstance(value['pc'],dict):raise ValueError('电脑采集参数必须是对象')
                 p['capture']={**p['capture'],**{k:v for k,v in value.items() if k!='pc'},
                               'pc':{**p['capture'].get('pc',{}),**value.get('pc',{}),'game':game}}
-            elif key in ('control','auto_fire','tracking') and isinstance(value,dict):p[key]={**p.get(key,{}),**value}
+            elif key in ('control','auto_fire','auto_flash','tracking') and isinstance(value,dict):p[key]={**p.get(key,{}),**value}
             elif key!='model_variant':p[key]=value
         if candidate is not None:
             size,crop,_=models.profile_geometry(candidate)
@@ -215,10 +218,10 @@ class Console:
             for target in candidate['targets']:
                 if target.get('ads_only') and not any(t['label']==target['label'] for t in p['targets']):
                     p['targets'].append(deepcopy(target))
-        models.validate_profile(p)
+        models.validate_profile(p,game)
         if len(p['targets'])>len(p['labels']):raise ValueError('目标类别不合法')
         for target in p['targets']:
-            if set(target)-{'label','y_percent','y_pixels','y_pixels_min_height','ads_only'}:raise ValueError('目标字段不合法')
+            if set(target)-{'label','y_percent','y_pixels','y_pixels_min_height','min_height_px','ads_only'}:raise ValueError('目标字段不合法')
         owner=self.path(game).parent.stat()
         for path,value in ((self.path(game).with_suffix('.json.bak'),self.profile(game)),(self.path(game),p)):
             models.atomic_json(path,value)
@@ -247,15 +250,42 @@ class Console:
         if not self.lock.acquire(blocking=False):raise ValueError('另一项操作正在进行')
         try:
             action=request.get('action');game=request.get('game')
+            if action=='fan_profile':
+                mode=request.get('mode')
+                if mode not in nano_fan.MODES or mode not in nano_fan.available_profiles():
+                    raise ValueError('设备没有此风扇模式')
+                try:
+                    self.command([sys.executable,str(Path(nano_fan.__file__).resolve()),mode],timeout=22)
+                except (OSError,subprocess.SubprocessError) as error:
+                    raise ValueError('风扇服务响应失败，请查看设备状态') from error
+                fan=nano_fan.fan_state(self.command)
+                if fan['profile']!=mode:raise ValueError('温控服务未确认风扇模式')
+                return {'ok':True,'fan':fan}
             if action=='recoil_seed':
-                if game!='delta-force':raise ValueError('裸枪库仅适用于三角洲行动')
+                if game not in ('delta-force','apex'):raise ValueError('此游戏没有内置武器库')
                 p=self.profile(game)
-                px=p.get('calibration',{}).get('source_px_per_count',(.5163333333333333,.5245))
-                seeded=recoil.recoil_library.seed(p.get('recoil') or recoil.defaults(),px)
+                calibration=p.get('calibration',{})
+                if game=='apex':
+                    px=calibration.get('ads',{}).get('source_px_per_count',(1,1))
+                    seeded=recoil.recoil_library.seed_apex(p.get('recoil'),px)
+                else:
+                    px=calibration.get('source_px_per_count',(.5163333333333333,.5245))
+                    seeded=recoil.recoil_library.seed(p.get('recoil') or recoil.defaults(),px)
                 return {'profile':self.save(game,{'recoil':seeded})}
             if action=='recoil_fit':
                 self.profile(game)
                 return {'recoil':recoil.fit(request.get('recoil'),request.get('measurement'))}
+            if action=='recoil_curve_defaults':
+                self.path(game)
+                rounds=request.get('magazine')
+                if type(rounds) is not int or not 1<=rounds<=500:
+                    raise ValueError('弹匣发数需为1～500的整数')
+                weapon={'magazine':rounds}
+                baseline=request.get('baseline_id')
+                if baseline is not None:
+                    if recoil.recoil_library.baseline_game(baseline)!=game:raise ValueError('武器基准与游戏不匹配')
+                    weapon['baseline_id']=baseline
+                return {'curves':{axis:recoil.weights(weapon,axis) for axis in ('vertical','horizontal')}}
             if action=='save':return {'profile':self.save(game,request.get('changes'))}
             if action in ('apply','switch','start'):
                 old=self.service()

@@ -246,7 +246,9 @@ SegOut measure_seg(const std::deque<CalibSample>& hist, int slot, const CalSegWi
     bool have_on = false, have_off = false, have_25 = false, have_75 = false;
     double a_i0 = 0, t_25 = 0, t_75 = 0;
     int n_idx = 0;
-    const double sig = (double)sigma;
+    // A stationary reference can be pixel-exact. Use the correlation floor for
+    // its onset envelope and still require the commanded motion to reach target.
+    const double sig = sigma>1e-3f ? sigma : calib_edge_floor_px()/CAL_EDGE_SNR;
     for (auto* s : v) {
         const double proj = (double)w.dir * (double)(w.axis ? s->sy : s->sx);
         const double t_cur = elapsed_ms(s->t, w.t0);
@@ -311,10 +313,6 @@ CalResult cal_fit(CalMode mode, const std::deque<CalibSample>& hist,
         r.sigma_n[a] = (int)nz.size();
         if ((int)nz.size() < CAL_SIGMA_MIN_N) { r.err = "停顿静止参考样本不足"; return r; }
         r.sigma[a] = 1.4826f * median_abs(nz);
-        if (!(r.sigma[a] > 1e-3f)) {   // σ=0 = 停顿样本位移恒为零: 画面完全静止
-            r.err = "画面完全静止 (停顿样本位移恒为 0): 无游戏或画面未响应";
-            return r;
-        }
     }
 
     // ---- [2] 逐段: 屏速 (尾迹的除数) 与三个读数 ----
@@ -375,7 +373,7 @@ CalResult cal_fit(CalMode mode, const std::deque<CalibSample>& hist,
         }
     }
     if (r.n_seg_ok == 0) {   // 运动前置: 停顿里的"边沿"只是噪声尖峰, L 无从测起
-        r.err = "无任何激励段测到运动 (屏幕未响应) — 延迟无从测起";
+        r.err = "无任何激励段测到运动 (画面静止或未响应) — 延迟无从测起";
         return r;
     }
 

@@ -14,6 +14,7 @@
 #include <string>
 
 #include <netinet/in.h>
+#include <arpa/inet.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -28,14 +29,34 @@ static bool num_val(const char* val, float& out) {
     return end!=val && *end==0;
 }
 
+bool ControlScaleParameter::set(const char* token) const {
+    float scale=0;
+    if(!num_val(token,scale)||!std::isfinite(scale)||scale<0||scale>CONTROL_SCALE_MAX||
+       (positive&&scale==0))return false;
+    value->store(scale);
+    return true;
+}
+
+const ControlScaleParameter* find_control_scale(std::string_view name) {
+    static const ControlScaleParameter parameters[]={
+        {"response",&g_response_scale,true}, {"i-cap",&g_integral_cap_scale},
+        {"ff-scale",&g_feedforward_scale}, {"p-scale",&g_p_scale},
+        {"i-scale",&g_i_scale}, {"d-scale",&g_d_scale},
+        {"hip-response",&g_hip_response_scale,true}, {"hip-i-cap",&g_hip_integral_cap_scale},
+        {"hip-ff-scale",&g_hip_feedforward_scale}, {"hip-p-scale",&g_hip_p_scale},
+        {"hip-i-scale",&g_hip_i_scale}, {"hip-d-scale",&g_hip_d_scale}
+    };
+    for(const auto& parameter:parameters)
+        if(parameter.name==name)return &parameter;
+    return nullptr;
+}
+
 bool hotctl_apply(const char* key, const char* val) {
-    if(!strcmp(key,"response")||!strcmp(key,"i_cap")||!strcmp(key,"ff_scale")){
-        float v=0;
-        bool response=!strcmp(key,"response");
-        if(!num_val(val,v)||!std::isfinite(v)||v<0||v>1||(response&&v==0))return false;
-        auto& parameter=response?g_response_scale:!strcmp(key,"ff_scale")?g_feedforward_scale:g_integral_cap_scale;
-        parameter.store(v);
-        std::cout<<"[热参] "<<key<<"="<<v<<std::endl;
+    std::string scale_name(key);
+    std::replace(scale_name.begin(),scale_name.end(),'_','-');
+    if(const auto* parameter=find_control_scale(scale_name)){
+        if(!parameter->set(val))return false;
+        std::cout<<"[热参] "<<key<<"="<<val<<std::endl;
         return true;
     }
     if (!strcmp(key,"t")||!strcmp(key,"y")||!strcmp(key,"x")||!strcmp(key,"fov")
@@ -46,7 +67,7 @@ bool hotctl_apply(const char* key, const char* val) {
         else if (!strcmp(key,"y"))   { v=std::clamp(v,0.0f,100.0f);     g_y_off_pct.store(v); }
         else if (!strcmp(key,"x"))   { v=std::clamp(v,100.0f,20000.0f); g_max_v.store(v/1000.0f); }
         else if (!strcmp(key,"padthr")) { v=std::clamp(v,0.0f,100.0f);  g_pad_trig_thr.store(v); }
-        else                         { v=std::clamp(v,10.0f,1000.0f);   g_fov_radius.store(v); }
+        else                         { v=std::clamp(v,FOV_RADIUS_MIN,FOV_RADIUS_MAX);   g_fov_radius.store(v); }
         std::cout<<"[热参] "<<key<<"="<<v<<"\n";
         return true;
     }
