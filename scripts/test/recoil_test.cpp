@@ -25,6 +25,20 @@ int main(){
         assert(selection.update(false,true,at(59000))&&selection.active()==primary);
     }
     auto c=RecoilConfig::parse("NRC1 0 100 3 0 0 -1 3 -2 6 -3 9");
+    {
+        Recoil hip;
+        int total_y=0;
+        for(int t=0;t<100;++t)
+            total_y+=hip.step(c,t,true,recoil_view_active(false,true,true,true),true).dy;
+        assert(total_y>0);
+        const auto hip_off=hip.step(c,100,true,recoil_view_active(false,false,true,true),true);
+        assert(!hip_off.active&&!hip_off.dx&&!hip_off.dy);
+        assert(!hip.step(c,101,true,recoil_view_active(false,true,false,true),false).active);
+        assert(!hip.step(c,102,true,recoil_view_active(false,true,true,false),true).active);
+        assert(!recoil_view_active(false,false,true,true));
+        assert(!recoil_view_active(false,true,false,true));
+        assert(recoil_view_active(true,false,false,false));
+    }
     Recoil machine;int x=0,y=0;
     for(int t=0;t<=300;++t){auto d=machine.step(c,t,true,true,true);x+=d.dx;y+=d.dy;}
     assert(std::abs(x+3)<=1&&std::abs(y-9)<=1);

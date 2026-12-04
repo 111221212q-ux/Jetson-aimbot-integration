@@ -162,6 +162,8 @@ inline std::atomic<float> g_hip_p_scale{1},g_hip_i_scale{1},g_hip_d_scale{0};
 inline float response_preference(bool ads,float base,float hip){return !ads&&hip>=0?hip:base;}
 inline std::atomic<bool> g_aim_tracking{false};
 inline std::atomic<bool> g_hip_continuous{false};
+enum class HipTrackStatus { Disabled, Off, Paused, Waiting, Tracking };
+inline std::atomic<HipTrackStatus> g_hip_track_status{HipTrackStatus::Disabled};
 
 // ---- counts 历史 ----
 // 深度 = 3s 墙钟的拍数: run_calibration 按 g_counts.at(t−lag) 回溯, 最深的查询

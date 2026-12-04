@@ -59,10 +59,10 @@ class PcFrameReader {
     std::atomic<uint64_t> received_{0},published_{0},dropped_{0},expired_{0};
     std::atomic<uint64_t> bytes_{0},errors_{0},crc_errors_{0};
     bool active()const{return running_.load()&&!stopping_.load();}
-    bool transfer(int fd,void* bytes,size_t length,bool writing){
+    bool transfer(int fd,void* bytes,size_t length,bool writing,int64_t deadline=0){
         auto* p=static_cast<uint8_t*>(bytes);size_t done=0;
         // A one-second protocol I/O bound is independent of target freshness.
-        int64_t deadline=pc_steady_us()+1000000;
+        if(!deadline)deadline=pc_steady_us()+1000000;
         while(done<length&&active()){
             if(pc_steady_us()>deadline)return false;
             pollfd wait{fd,short(writing?POLLOUT:POLLIN),0};
@@ -135,27 +135,44 @@ class PcFrameReader {
             // clock-sync uncertainty; it is never treated as a newer capture.
             if(captured_at>received_at&&uint64_t(captured_at-received_at)>h.uncertainty_us)return false;
             if(captured_at>std::numeric_limits<int64_t>::max()-max_age_us_)return false;
-            std::vector<uint8_t> compressed(h.payload_len);
-            if(!transfer(fd,compressed.data(),compressed.size(),false))return true;
             auto begin=std::chrono::steady_clock::now();
-            cv::Mat image(height,width,CV_8UC3);
-            if(h.codec==Raw)std::memcpy(image.data,compressed.data(),raw_size);
-            else if(h.codec==ZstdFilter4){if(!stripes.decode(compressed.data(),compressed.size(),image.data))return false;}
-            else{
-                if(ZSTD_getFrameContentSize(compressed.data(),compressed.size())!=raw_size)return false;
-                size_t count=ZSTD_decompressDCtx(decoder,image.data,raw_size,compressed.data(),compressed.size());
-                if(ZSTD_isError(count)||count!=raw_size)return false;
-                if(h.codec==ZstdFilter){cv::Mat decoded_image(height,width,CV_8UC3);
-                    pc_filter_decode(image.data,decoded_image.data,int(wire_),int(wire_));image=decoded_image;}
-                if(h.codec==ZstdXor){
-                    if(base.empty())return false;
-                    // Hoist Mat pointers: byte writes must not inhibit vectorization
-                    // by appearing to alias Mat's pointer fields on every element.
-                    auto* destination=image.data;const auto* previous_data=base.data;
-                    for(size_t i=0;i<raw_size;++i)destination[i]^=previous_data[i];
+            const size_t nv12_size=size_t(wire_)*wire_*3/2;
+            const size_t frame_bytes=(h.codec==RawNv12)?nv12_size:raw_size;
+            cv::Mat image=(h.codec==RawNv12)?cv::Mat(height*3/2,width,CV_8UC1):cv::Mat(height,width,CV_8UC3);
+            if(h.codec==Raw||h.codec==RawNv12){
+                if(h.payload_len!=frame_bytes)return false;
+                if(!transfer(fd,image.data,frame_bytes,false))return true;
+                begin=std::chrono::steady_clock::now();
+            }else if(h.codec==ZstdFilter4){
+                // Keep one I/O deadline for the entire payload, including partial reads.
+                const int64_t deadline=pc_steady_us()+1000000;
+                bool received=true;
+                auto read=[&](void* data,size_t length){
+                    received=transfer(fd,data,length,false,deadline);
+                    if(received)begin=std::chrono::steady_clock::now();
+                    return received;
+                };
+                if(!stripes.read_decode(h.payload_len,image.data,read))return !received;
+            }else{
+                std::vector<uint8_t> compressed(h.payload_len);
+                if(!transfer(fd,compressed.data(),compressed.size(),false))return true;
+                begin=std::chrono::steady_clock::now();
+                {
+                    if(ZSTD_getFrameContentSize(compressed.data(),compressed.size())!=raw_size)return false;
+                    size_t count=ZSTD_decompressDCtx(decoder,image.data,raw_size,compressed.data(),compressed.size());
+                    if(ZSTD_isError(count)||count!=raw_size)return false;
+                    if(h.codec==ZstdFilter){cv::Mat decoded_image(height,width,CV_8UC3);
+                        pc_filter_decode(image.data,decoded_image.data,int(wire_),int(wire_));image=decoded_image;}
+                    if(h.codec==ZstdXor){
+                        if(base.empty()||base.total()*base.elemSize()!=raw_size)return false;
+                        // Hoist Mat pointers: byte writes must not inhibit vectorization
+                        // by appearing to alias Mat's pointer fields on every element.
+                        auto* destination=image.data;const auto* previous_data=base.data;
+                        for(size_t i=0;i<raw_size;++i)destination[i]^=previous_data[i];
+                    }
                 }
             }
-            uint32_t crc=pc_crc32(image.data,raw_size);
+            uint32_t crc=pc_crc32(image.data,frame_bytes);
             if(crc!=h.crc){++crc_errors_;return false;}
             // The base advances before ACK even if this intact frame is stale.
             base=image;base_sequence=h.sequence;previous=h.sequence;

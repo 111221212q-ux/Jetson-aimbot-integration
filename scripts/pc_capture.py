@@ -20,35 +20,25 @@ import time
 import urllib.request
 
 from pc_dxgi import Capture, clock_us
-from pc_geometry import geometry,profile_geometry
+from pc_geometry import geometry
 from pc_codec import Encoder,frame_crc32
-from pc_protocol import Header, receive, PING, PONG, HELLO, FRAME, ACK, STATUS, DECODED
+from pc_protocol import Header, receive, PING, PONG, HELLO, FRAME, ACK, STATUS, DECODED, RAW, RAW_NV12
 
-GAMES={'delta-force':(1,{'deltaforceclient-win64-shipping.exe'}),
-       'cs2':(2,{'cs2.exe'}), 'apex':(3,{'r5apex.exe','r5apex_dx12.exe'}),
-       'valorant':(4,{'valorant-win64-shipping.exe'})}
+# Protocol game code per profile slot. The sender carries no game or executable
+# name: the Nano console owns that mapping and reports the code in /api/state,
+# so a slot switch needs no restring of this program.
+CODES={'p1':1,'p2':2,'p3':3,'p4':4}
 BENCH_FLAG=4
 CLOCK_SAMPLES=8
+SUPER_SPEED_BYTES_PER_S=80_000_000
 user32=C.WinDLL('user32');kernel=C.WinDLL('kernel32')
 user32.GetForegroundWindow.restype=W.HWND
-user32.GetWindowThreadProcessId.argtypes=[W.HWND,C.POINTER(W.DWORD)]
 user32.GetClientRect.argtypes=[W.HWND,C.POINTER(W.RECT)]
 user32.ClientToScreen.argtypes=[W.HWND,C.POINTER(W.POINT)]
-kernel.OpenProcess.argtypes=[W.DWORD,W.BOOL,W.DWORD];kernel.OpenProcess.restype=W.HANDLE
-kernel.QueryFullProcessImageNameW.argtypes=[W.HANDLE,W.DWORD,W.LPWSTR,C.POINTER(W.DWORD)]
-kernel.CloseHandle.argtypes=[W.HANDLE]
 
-def foreground(game,desktop_rect,expected):
-    hwnd=user32.GetForegroundWindow();pid=W.DWORD()
+def foreground(desktop_rect,expected):
+    hwnd=user32.GetForegroundWindow()
     if not hwnd:return False
-    user32.GetWindowThreadProcessId(hwnd,C.byref(pid))
-    handle=kernel.OpenProcess(0x1000,False,pid.value)
-    if not handle:return False
-    try:
-        name=C.create_unicode_buffer(32768);length=W.DWORD(len(name))
-        if not kernel.QueryFullProcessImageNameW(handle,0,name,C.byref(length)):return False
-        if Path(name.value).name.lower() not in GAMES[game][1]:return False
-    finally:kernel.CloseHandle(handle)
     rect=W.RECT();point=W.POINT()
     if not user32.GetClientRect(hwnd,C.byref(rect)) or not user32.ClientToScreen(hwnd,C.byref(point)):return False
     return (rect.right-rect.left,rect.bottom-rect.top)==expected and (point.x,point.y)==(desktop_rect.left,desktop_rect.top)
@@ -90,6 +80,8 @@ class LatestEncoder:
     @property
     def geometry(self):return self.source.geometry
     @property
+    def desktop(self):return self.source.desktop
+    @property
     def generation(self):return self.source.generation
     @property
     def latest(self):return self._latest if self.source.latest is not None and self._latest is not None and self._latest.game==self.game and self._latest.generation==self.generation else None
@@ -120,9 +112,9 @@ class LatestEncoder:
         finally:self.encoder.close()
 
 class LatestCapture:
-    def __init__(self,stop,game,desktop,monitor,bench=False,size=640,crop_size=640):
+    def __init__(self,stop,game,desktop,monitor='auto',bench=False,size=640,crop_size=640,pixel_format='bgr'):
         geometry(size,crop_size)
-        self.stop=stop;self._settings=(game,size,crop_size);self.generation=0;self.desktop=desktop;self.monitor=monitor;self.bench=bench
+        self.stop=stop;self._settings=(game,size,crop_size);self._desktop=tuple(desktop);self._pixel_format=pixel_format;self.generation=0;self.monitor=monitor;self.bench=bench
         self.condition=threading.Condition();self.latest=None;self.frames=0;self.reason='starting'
         self.thread=threading.Thread(target=self.run,daemon=True);self.thread.start()
 
@@ -130,12 +122,22 @@ class LatestCapture:
     def game(self):return self._settings[0]
     @property
     def geometry(self):return self._settings[1:]
-    def configure(self,game,size=640,crop_size=640):
+    @property
+    def desktop(self):return getattr(self,'_desktop',(2560,1440))
+    @property
+    def pixel_format(self):return getattr(self,'_pixel_format','bgr')
+    def set_pixel_format(self,fmt):
+        with self.condition:
+            if fmt!=self._pixel_format:
+                self._pixel_format=fmt;self.latest=None;self.generation+=1;self.condition.notify_all()
+    def configure(self,game,size=640,crop_size=640,desktop=None):
         geometry(size,crop_size)
         with self.condition:
             settings=(game,size,crop_size)
-            if settings!=self._settings:self.latest=None;self.generation+=1
-            self._settings=settings;self.condition.notify_all()
+            next_desktop=self.desktop if desktop is None else (int(desktop[0]),int(desktop[1]))
+            if settings!=self._settings or next_desktop!=self.desktop:
+                self.latest=None;self.generation+=1
+            self._settings=settings;self._desktop=next_desktop;self.condition.notify_all()
 
     def invalidate(self,reason):
         with self.condition:self.latest=None;self.reason=reason;self.condition.notify_all()
@@ -152,15 +154,16 @@ class LatestCapture:
         capture=None;was_active=False;activation_us=0;last_generation=-1
         try:
             while not self.stop.is_set():
-                settings=self._settings;game,size,crop_size=settings;generation=self.generation
+                settings=self._settings;game,size,crop_size=settings;desktop=self.desktop;pixel_format=self.pixel_format;generation=self.generation
                 if generation!=last_generation:was_active=False;last_generation=generation
                 if game is None:
                     self.invalidate('Nano is using the capture card');self.stop.wait(.05);continue
                 try:
-                    if capture is not None and (capture.size,capture.crop_size)!=(size,crop_size):
+                    if capture is not None and (capture.size,capture.crop_size,capture.width,capture.height)!=(size,crop_size,desktop[0],desktop[1]):
                         capture.close();capture=None
-                    if capture is None:capture=Capture(self.monitor,self.desktop,size,crop_size)
-                    active=self.bench or foreground(game,capture.desktop_rect,self.desktop)
+                    if capture is None:capture=Capture(self.monitor,desktop,size,crop_size,pixel_format=pixel_format)
+                    else:capture.pixel_format=pixel_format
+                    active=self.bench or foreground(capture.desktop_rect,desktop)
                     if not active:
                         was_active=False;self.invalidate('game is not foreground or native fullscreen');self.stop.wait(.02);continue
                     if not was_active:activation_us=clock_us();was_active=True
@@ -168,16 +171,16 @@ class LatestCapture:
                     if not frame:continue
                     raw,captured,available=frame
                     # Discard a pre-activation compositor surface during focus changes.
-                    if not self.bench and (captured<activation_us or not foreground(game,capture.desktop_rect,self.desktop)):
+                    if not self.bench and (captured<activation_us or not foreground(capture.desktop_rect,desktop)):
                         continue
                     if captured>available:
                         # A future present farther than two refresh periods is invalid.
                         if captured-available>2e6/max(1,capture.refresh):raise ValueError('Future DXGI timestamp')
                         captured=available
                     with self.condition:
-                        if settings!=self._settings or generation!=self.generation:continue
+                        if settings!=self._settings or desktop!=self.desktop or generation!=self.generation:continue
                         self.frames+=1;self.latest=Image(self.frames,captured,raw,game,capture_done_us=available,size=size,crop_size=crop_size,generation=generation)
-                        self.reason=f'capturing {crop_size} to {size}';self.condition.notify_all()
+                        self.reason=f'capturing {crop_size} to {size} ({desktop[0]}x{desktop[1]})';self.condition.notify_all()
                 except (OSError,ValueError) as error:
                     self.invalidate(str(error));was_active=False
                     if capture:capture.close();capture=None
@@ -202,7 +205,7 @@ def negotiate_clock(sock,game,desktop,bench,size,crop_size,samples):
     if uncertainty>10000:raise ValueError('Private-link clock uncertainty exceeds10ms')
     hello=Header(HELLO,version=version,aux1=crop_size if version==2 else 0,width=size,height=size,desktop_width=desktop[0],desktop_height=desktop[1],
                  clock_offset_us=offset,uncertainty_us=uncertainty,
-                 flags=1|(GAMES[game][0]<<8)|(BENCH_FLAG if bench else 0))
+                 flags=1|(CODES[game]<<8)|(BENCH_FLAG if bench else 0))
     sock.sendall(hello.pack());ack=receive(sock)
     if ack.kind!=ACK or ack.version!=version or (ack.width,ack.height)!=(size,size):raise ValueError('Source negotiation failed')
     return offset,uncertainty,ack.aux2
@@ -211,22 +214,26 @@ def sync_clock(sock,game,desktop,bench,size=640,crop_size=640):
     samples=[clock_sample(sock,sequence) for sequence in range(1,CLOCK_SAMPLES+1)]
     return negotiate_clock(sock,game,desktop,bench,size,crop_size,samples)
 
-def session(args,capture,stop,metrics,totals,game):
-    size,crop_size=capture.geometry;generation=capture.generation;_,_,version=geometry(size,crop_size)
+def session(args,capture,stop,metrics,totals,game,direct_raw=False,direct_codec=None):
+    size,crop_size=capture.geometry;desktop=getattr(capture,'desktop',None) or tuple(getattr(args,'desktop',None) or (2560,1440));generation=capture.generation;_,_,version=geometry(size,crop_size)
+    if direct_codec is None and direct_raw:direct_codec=RAW
+    expected_mode='nv12' if direct_codec==RAW_NV12 else ('raw' if direct_codec==RAW else 'zstd')
+    send_buf=bytearray(96+size*size*3)
     with socket.create_connection((args.host,args.port),timeout=2) as sock:
         sock.settimeout(1);sock.setsockopt(socket.IPPROTO_TCP,socket.TCP_NODELAY,1)
-        offset,uncertainty,budget=sync_clock(sock,game,tuple(args.desktop),args.bench_desktop,size,crop_size)
+        offset,uncertainty,budget=sync_clock(sock,game,desktop,args.bench_desktop,size,crop_size)
         args.last_budget=budget
         sequence=0;last_source=0;next_due_us=0
         clock_samples=[]
         ping_period=min(args.sync_interval,.5)/CLOCK_SAMPLES
         last_ping=time.monotonic()
         while not stop.is_set() and capture.game==game and capture.generation==generation and time.monotonic()<args.deadline:
+            if getattr(args,'active_mode',expected_mode)!=expected_mode:return
             # Distribute clock samples across frames while keeping idle links alive.
             if time.monotonic()-last_ping>=ping_period:
                 clock_samples.append(clock_sample(sock,len(clock_samples)+1))
                 if len(clock_samples)==CLOCK_SAMPLES:
-                    offset,uncertainty,budget=negotiate_clock(sock,game,tuple(args.desktop),args.bench_desktop,size,crop_size,clock_samples)
+                    offset,uncertainty,budget=negotiate_clock(sock,game,desktop,args.bench_desktop,size,crop_size,clock_samples)
                     clock_samples.clear()
                 last_ping=time.monotonic()
             item=capture.next(last_source)
@@ -245,20 +252,38 @@ def session(args,capture,stop,metrics,totals,game):
             if next_due_us==0 or item.capture_us-next_due_us>period_us:next_due_us=item.capture_us
             next_due_us+=period_us
             if item.game!=game or item.generation!=generation or capture.generation!=generation or capture.latest is None:return
-            raw=item.raw;encoded=item.payload;codec=item.codec
-            compressed=clock_us()
+            if direct_codec is not None:
+                raw=item.raw;encoded=raw;codec=direct_codec
+                want_len=size*size*3//2 if codec==RAW_NV12 else size*size*3
+                if len(raw)!=want_len:continue
+                t_enc=clock_us();crc=frame_crc32(raw);t_pub=clock_us()
+                item=EncodedImage(item.sequence,item.capture_us,raw,item.game,codec,raw,0.0,crc,
+                    capture_done_us=item.capture_done_us,size=item.size,crop_size=item.crop_size,
+                    generation=item.generation,encode_start_us=t_enc,encode_done_us=t_enc,encoded_published_us=t_pub)
+                compressed=t_pub
+            else:
+                raw=item.raw;encoded=item.payload;codec=item.codec;crc=item.crc
+                compressed=clock_us()
             if compressed-item.capture_us>=budget:continue
             sequence+=1
             if sequence>=(1<<63):return
-            crc=item.crc;sent=clock_us()
+            sent=clock_us()
             header=Header(FRAME,version=version,aux1=crop_size if version==2 else 0,payload_len=len(encoded),raw_len=len(raw),sequence=sequence,
                 capture_us=item.capture_us,send_us=sent,clock_offset_us=offset,
                 width=size,height=size,
-                desktop_width=args.desktop[0],desktop_height=args.desktop[1],crc=crc,codec=codec,
+                desktop_width=desktop[0],desktop_height=desktop[1],crc=crc,codec=codec,
                 uncertainty_us=uncertainty)
-            sock.sendall(header.pack()+encoded);ack=receive(sock);finished=clock_us()
+            packet_len=96+len(encoded)
+            if len(send_buf)<packet_len:send_buf=bytearray(packet_len)
+            send_buf[:96]=header.pack();send_buf[96:packet_len]=encoded
+            sock.sendall(memoryview(send_buf)[:packet_len]);ack=receive(sock);finished=clock_us()
             if ack.kind!=ACK or ack.sequence!=sequence or ack.crc!=crc or not ack.flags&DECODED:
                 raise ValueError('Frame ACK/CRC mismatch')
+            # Auto-switch from zstd to zero-hop RAW when USB 3.0 throughput is observed.
+            if getattr(args,'codec','auto')=='auto' and direct_codec is None and ack.aux2>ack.aux1:
+                wire_bps=len(encoded)*1_000_000/(ack.aux2-ack.aux1)
+                if wire_bps>=SUPER_SPEED_BYTES_PER_S:
+                    args.active_mode='raw'
             totals['sent']+=1;totals['bytes']+=len(encoded)
             record={'source_sequence':item.sequence,'sequence':sequence,'codec':codec,
                 'bytes':len(encoded),'capture_us':item.capture_us,'available_age_ms':(sent-item.capture_us)/1000,
@@ -275,10 +300,41 @@ def session(args,capture,stop,metrics,totals,game):
             if time.monotonic()-totals['status_at']>=1:
                 queue_status(args,capture,metrics,totals);totals['status_at']=time.monotonic()
 
+def parse_monitor(value):
+    if value=='auto':return 'auto'
+    index=int(value)
+    if index<0:raise argparse.ArgumentTypeError('Monitor index must be non-negative or auto')
+    return index
+
+def resolve_nano_config(state,explicit_desktop=None):
+    """Read the active slot's code and geometry from the console's state.
+
+    The state names the slot by its protocol code, never by a game name, so this
+    process can follow a console switch without knowing what is being run. A
+    missing code means the console is not driving a PC source; the caller then
+    holds the sender idle instead of falling back to a guessed slot.
+    """
+    service=state.get('service',{})
+    code=service.get('pc_game_code')
+    game=next((slot for slot,value in CODES.items() if value==code),None)
+    active=service.get('pc_geometry')
+    if game is None or not isinstance(active,list) or len(active)!=2:
+        return None,0,0,None
+    desktop=explicit_desktop
+    if desktop is None:
+        raw_desktop=service.get('pc_desktop')
+        if isinstance(raw_desktop,list) and len(raw_desktop)==2 and all(isinstance(v,int) and v>=640 for v in raw_desktop):
+            desktop=(raw_desktop[0],raw_desktop[1])
+    if desktop is None:
+        return None,0,0,None
+    return game,active[0],active[1],desktop
+
 def write_status(args,source,metrics,totals):
-    size,crop=source.geometry
+    size,crop=source.geometry;desktop=source.desktop
     capture_name=f'dxgi-native{size}' if size==crop else f'dxgi-area{size}'
-    snapshot={'source':capture_name+'-lossless','input_size':size,'crop_size':crop,'game':source.game,'state':source.reason,
+    mode=getattr(args,'active_mode','zstd')
+    codec_mode='nv12-direct' if mode=='nv12' else ('raw-direct' if mode=='raw' else 'zstd4')
+    snapshot={'source':capture_name+('-nv12' if mode=='nv12' else '-lossless'),'codec_mode':codec_mode,'input_size':size,'crop_size':crop,'desktop':list(desktop),'game':source.game,'state':source.reason,
         'captured':source.frames,'sent':totals['sent'],'bytes':totals['bytes'],
         'elapsed_s':time.monotonic()-totals['started'],'recent_errors':list(totals['errors']),
         'frames':list(metrics)}
@@ -299,19 +355,22 @@ def queue_status(args,source,metrics,totals):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--host',default='192.168.55.1');parser.add_argument('--port',type=int,default=18804)
-    parser.add_argument('--game',choices=['auto',*GAMES],default='auto')
-    parser.add_argument('--desktop',type=int,nargs=2,default=[2560,1440]);parser.add_argument('--monitor',type=int,default=0)
+    parser.add_argument('--game',choices=['auto',*CODES],default='auto')
+    parser.add_argument('--desktop',type=int,nargs=2,default=None);parser.add_argument('--monitor',type=parse_monitor,default='auto')
     parser.add_argument('--input-size',type=int,default=640);parser.add_argument('--crop-size',type=int,default=640)
     parser.add_argument('--fps',type=int,default=120);parser.add_argument('--level',type=int,choices=[1,2,3],default=1)
+    parser.add_argument('--codec',choices=['auto','nv12','raw','zstd'],default='auto')
     parser.add_argument('--seconds',type=float,default=0);parser.add_argument('--sync-interval',type=float,default=1)
     parser.add_argument('--status',type=Path,default=Path(__file__).resolve().parents[1]/'build/pc-input/sender-status.json')
     parser.add_argument('--first-raw')
     parser.add_argument('--telemetry',type=Path)
     parser.add_argument('--bench-desktop',action='store_true')
     args=parser.parse_args()
+    explicit_desktop=tuple(args.desktop) if args.desktop is not None else None
+    initial_desktop=explicit_desktop or (2560,1440)
     try:geometry(args.input_size,args.crop_size)
     except ValueError as error:parser.error(str(error))
-    if not 1<=args.fps<=240 or args.sync_interval<=0 or min(args.desktop)<640:parser.error('Invalid capture geometry/rate')
+    if not 1<=args.fps<=300 or args.sync_interval<=0 or min(initial_desktop)<640:parser.error('Invalid capture geometry/rate')
     if args.bench_desktop and args.port==18804:parser.error('Desktop benchmark must use a separate probe port')
     # Scheduled tasks can start below normal priority. Capture runs at ordinary
     # application priority so foreground rendering cannot indefinitely defer it.
@@ -325,10 +384,16 @@ def main():
     stop=threading.Event();metrics=deque(maxlen=240);start=time.monotonic();errors=deque(maxlen=10)
     args.deadline=start+args.seconds if args.seconds>0 else float('inf')
     args.last_budget=40000
+    args.nv12_rejected=False
+    args.active_mode='zstd' if args.codec=='auto' else args.codec
     totals={'sent':0,'bytes':0,'first_saved':False,'status_at':0,'started':start,'errors':errors}
     if args.telemetry:args.telemetry.parent.mkdir(parents=True,exist_ok=True)
-    source=LatestCapture(stop,None if args.game=='auto' else args.game,tuple(args.desktop),args.monitor,args.bench_desktop,args.input_size,args.crop_size)
-    encoded=LatestEncoder(source,stop,args.level)
+    source=LatestCapture(stop,None if args.game=='auto' else args.game,initial_desktop,args.monitor,args.bench_desktop,args.input_size,args.crop_size,pixel_format='nv12' if args.active_mode=='nv12' else 'bgr')
+    encoded=None
+    def ensure_encoder():
+        nonlocal encoded
+        if encoded is None:encoded=LatestEncoder(source,stop,args.level)
+        return encoded
     timer=C.WinDLL('winmm');timer.timeBeginPeriod(1)
     args.status_executor=ThreadPoolExecutor(max_workers=1,thread_name_prefix='capture-status')
     # The private USB endpoint must not pass through Windows proxy discovery.
@@ -337,35 +402,43 @@ def main():
         while not stop.is_set():
             try:
                 with opener.open(f'http://{args.host}:8765/api/state',timeout=2) as reply:state=json.load(reply)
-                service=state.get('service',{})
-                game=service.get('game')
-                if 'pc_geometry' in service:
-                    active=service['pc_geometry']
-                    if active is not None and game in GAMES:source.configure(game,*active)
-                    else:source.configure(None)
-                else:
-                    profile=next((entry['profile'] for entry in state.get('games',[]) if entry['id']==game),{})
-                    size,crop_size,_=profile_geometry(profile)
-                    source.configure(game if game in GAMES and profile.get('capture',{}).get('source')=='pc' else None,size,crop_size)
+                if args.codec=='auto':
+                    usb_speed=state.get('service',{}).get('usb_speed')
+                    if usb_speed=='super-speed':args.active_mode='raw'
+                    elif usb_speed and usb_speed!='super-speed':args.active_mode='zstd'
+                game,size,crop_size,desktop=resolve_nano_config(state,explicit_desktop)
+                if game is None:source.configure(None)
+                else:source.configure(game,size,crop_size,desktop)
             except (OSError,ValueError,KeyError,TypeError):source.configure(None)
             stop.wait(2)
     if args.game=='auto':threading.Thread(target=configure,daemon=True).start()
     try:
         while not stop.is_set() and (args.seconds<=0 or time.monotonic()-start<args.seconds):
+            mode=args.active_mode
+            source.set_pixel_format('nv12' if mode=='nv12' else 'bgr')
             game=source.game
             current=source.latest
             if not game or current is None or clock_us()-current.capture_us>=args.last_budget:
                 if time.monotonic()-totals['status_at']>=1:
                     queue_status(args,source,metrics,totals);totals['status_at']=time.monotonic()
                 stop.wait(.05);continue
-            try:session(args,encoded,stop,metrics,totals,game)
-            except (OSError,ValueError,EOFError) as error:errors.append(str(error));stop.wait(.5)
+            direct_codec=RAW_NV12 if mode=='nv12' else (RAW if mode=='raw' else None)
+            stream_source=source if direct_codec is not None else ensure_encoder()
+            sent_before=totals['sent']
+            try:session(args,stream_source,stop,metrics,totals,game,direct_codec=direct_codec)
+            except (OSError,ValueError,EOFError) as error:
+                errors.append(str(error))
+                if args.codec=='auto' and mode=='nv12' and totals['sent']==sent_before:
+                    args.nv12_rejected=True;args.active_mode='raw'
+                stop.wait(.5)
             finally:
                 queue_status(args,source,metrics,totals)
-        if encoded.error:raise RuntimeError('Lossless encoder failed: '+encoded.error)
+        if encoded is not None and encoded.error:raise RuntimeError('Lossless encoder failed: '+encoded.error)
     except KeyboardInterrupt:pass
     finally:
-        stop.set();source.thread.join(timeout=3);encoded.thread.join(timeout=3);timer.timeEndPeriod(1);sys.setswitchinterval(old_switch_interval)
+        stop.set();source.thread.join(timeout=3)
+        if encoded is not None:encoded.thread.join(timeout=3)
+        timer.timeEndPeriod(1);sys.setswitchinterval(old_switch_interval)
         args.status_executor.shutdown(wait=True)
         write_status(args,source,metrics,totals)
         print(json.dumps({'captured':source.frames,'sent':totals['sent'],

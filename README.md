@@ -1,5 +1,22 @@
 # Jetson-aimbot Integration
 
+接手项目先读[项目交接文档](HANDOFF.md)，其中记录 Windows 工作树、Nano 实际部署、当前模型、验证和回退入口。
+
+## 换一台 Windows 电脑快速使用（USB 免安装）
+
+沿用同一台已配置好的 Jetson Orin Nano 时，新 Windows 电脑无需安装 Python、Git、MinGW，也不必克隆完整模型仓库：
+
+1. 给 Nano 接上独立电源，再用 USB 数据线接入新电脑。鼠标透传立即生效。
+2. 浏览器打开 [Nano 控制台](http://192.168.55.1:8765/)，点击「换电脑免安装抓屏包」下的 **下载电脑端便携包**（经 USB 局域网下载 `display-link.zip`，约 22 MB，含独立 Python 运行时、状态面板与预编译 SSSE3 加速库）。
+3. 解压后按需双击：
+   - **`1-临时启动.bat`**：即开即用，前台同时启动抓屏与视觉雷达，关闭窗口即退出（不写系统计划任务）。
+   - **`2-安装开机自启.bat`**：注册 `DisplayStream` 与 `DisplayStatus` 后台自启任务，后续插上 USB 自动工作。
+   - **`3-连接诊断.bat`**：一键检查 USB 网卡、Nano 连通性、本机显示器分辨率匹配及运行状态。
+   - **`5-卸载开机自启.bat`**：移除已注册的后台任务。
+4. 如果新电脑屏幕分辨率不是 `2560×1440`（例如 `1920×1080` 或 `3840×2160`），在控制台「识别与瞄点 → 电脑桌面分辨率」切换并点击「保存并应用」，电脑端发送程序与多屏匹配会自动跟随。
+
+在开发机重新打包便携包：`python scripts/build_pc_portable.py`（输出 `build/pc-portable/display-link.zip`），同步至 Nano 对应路径后即可经控制台直接下载。
+
 ## Nano 快速开始
 
 本仓库包含 Jetson Orin Nano 的识别程序、USB 鼠标透传、Windows 抓屏发送端、配置控制台，以及三角洲行动、CS2、APEX 和无畏契约的模型与配置。
@@ -27,13 +44,13 @@ python3 scripts/models.py check delta-force
 
 完成 Nano 的 USB 网络和 HID 配置后，已安装控制台服务的设备可以直接打开网页。需要前台启动时，在 Nano 的仓库目录执行 `sudo python3 webui/nano_server.py`。采集卡与 Windows 抓屏的配置方式见对应说明。 [Nano 控制台](http://192.168.55.1:8765/) · [部署说明](docs/nano-deployment.md) · [Windows 抓屏](docs/pc-input.md)
 
-当前Nano图形配置台：`http://192.168.55.1:8765/`，支持三角洲、CS/CS2、APEX、瓦洛兰特配置与切换，见[控制台说明](docs/nano-console.md)。USB名称与VID/PID已按用户要求设置为Razer Basilisk V3 /1532:0099，雷云功能协议尚未适配，见[身份设置与恢复](docs/usb-identity.md)。
+当前Nano图形配置台：`http://192.168.55.1:8765/`，支持三角洲、CS/CS2、APEX、瓦洛兰特配置与切换，见[控制台说明](docs/nano-console.md)。USB复合设备默认保持出厂身份，`scripts/usb_identity.py apply --identity razer` 可写入厂商身份，代价与回退见[身份策略](docs/usb-identity.md)。
 
 Nano 的 CS/CS2、三角洲模型配置与替换接口见 [Nano 部署说明](docs/nano-deployment.md)。
 使用 `python3 scripts/models.py list` 查看配置；`run <profile>` 默认只运行模拟，不发送 USB 输出。
 JSON配置支持按触发周期保持目标、失配暂停和换目标清态；`control.response_scale`、`control.integral_cap_scale`、`control.feedforward_scale` 分别控制响应带宽、积分输出上限和速度前馈，默认均为1。三角洲的开镜计算配置、有限搜索与验证限制见[控制参数报告](docs/control-tuning.md)。
 三角洲启用异步MJPG局部解码，保持1080p50和中心原像素裁剪，实测程序CPU用量约下降21%；采集后软件路径约缩短2.7ms。开关、同图回归和帧率限制见[采集优化报告](docs/pipeline-latency.md)。
-三角洲当前配置使用高优化 416 模型，电脑中心裁剪 932×932 后缩放到 416×416 发送，识别引擎为 `delta-force-yolo26-416-opt5-215b49434f0fe07d.engine`。原像素裁剪和其他输入尺寸通过控制台切换，尺寸契约见[416 模式说明](docs/pc-416-mode.md)。
+三角洲的高优化 416 模式在电脑端中心裁剪 932×932，再缩放到 416×416 发送。模型名称和实际运行尺寸可从 Nano 控制台读取。原像素裁剪和其他输入尺寸也可在控制台切换，尺寸契约见[416 模式说明](docs/pc-416-mode.md)。
 
 单目标跟踪支持横向反向检测和逐帧抓屏时间对齐。APEX 在 932→416 开镜模式下使用自身标定数据，技术边界见[跟踪说明](docs/fast-target-tracking.md)。`engine/red-dot-932-to-416.engine` 与对应 ONNX 提供中心 128×128 区域的红点准星检测，验证范围限于训练录像中使用的瞄具。
 

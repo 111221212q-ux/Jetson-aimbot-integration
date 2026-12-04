@@ -5,14 +5,69 @@ The sender separately checks that its selected game occupies the foreground.
 """
 import ctypes as C
 from ctypes import wintypes as W
+from pathlib import Path
 import uuid
-import cv2
 import numpy as np
+try:
+    import cv2
+except ImportError:
+    cv2 = None
 from pc_geometry import geometry
+
+_pack_dll = None
+_nv12_dll = None
+try:
+    _dll = C.CDLL(str(Path(__file__).resolve().parents[1] / 'build/pc-input/pc_filter.dll'))
+    if hasattr(_dll, 'bgra_to_bgr'):
+        _dll.bgra_to_bgr.argtypes = [C.c_void_p, C.c_int, C.c_void_p, C.c_int, C.c_int]
+        _pack_dll = _dll
+    if hasattr(_dll, 'bgra_to_nv12'):
+        _dll.bgra_to_nv12.argtypes = [C.c_void_p, C.c_int, C.c_void_p, C.c_int, C.c_int]
+        _nv12_dll = _dll
+except OSError:
+    pass
+
+
+def pack_bgr(data_ptr, row_pitch, size, swap_rb=False):
+    """Convert a strided 4-channel BGRA/RGBA surface into packed BGR bytes."""
+    if _pack_dll is not None:
+        out = bytearray(size * size * 3)
+        buf = (C.c_uint8 * len(out)).from_buffer(out)
+        _pack_dll.bgra_to_bgr(data_ptr, row_pitch, buf, size, 1 if swap_rb else 0)
+        return bytes(out)
+    memory = (C.c_ubyte * (row_pitch * size)).from_address(data_ptr)
+    bgra = np.ndarray((size, size, 4), np.uint8, buffer=memory, strides=(row_pitch, 4, 1))
+    if cv2 is not None:
+        return cv2.cvtColor(bgra, cv2.COLOR_RGBA2BGR if swap_rb else cv2.COLOR_BGRA2BGR).tobytes()
+    return np.ascontiguousarray(bgra[:, :, 2::-1] if swap_rb else bgra[:, :, :3]).tobytes()
+
+
+def pack_nv12(data_ptr, row_pitch, size, swap_rb=False):
+    """Convert a strided 4-channel BGRA/RGBA surface into full-range BT.601 NV12 bytes."""
+    if _nv12_dll is not None:
+        out = bytearray(size * size * 3 // 2)
+        buf = (C.c_uint8 * len(out)).from_buffer(out)
+        _nv12_dll.bgra_to_nv12(data_ptr, row_pitch, buf, size, 1 if swap_rb else 0)
+        return bytes(out)
+    memory = (C.c_ubyte * (row_pitch * size)).from_address(data_ptr)
+    bgra = np.ndarray((size, size, 4), np.uint8, buffer=memory, strides=(row_pitch, 4, 1))
+    r = bgra[:, :, 0 if swap_rb else 2].astype(np.int32)
+    g = bgra[:, :, 1].astype(np.int32)
+    b = bgra[:, :, 2 if swap_rb else 0].astype(np.int32)
+    y = ((77 * r + 150 * g + 29 * b + 128) >> 8).astype(np.uint8)
+    rs = (r[0::2, 0::2] + r[0::2, 1::2] + r[1::2, 0::2] + r[1::2, 1::2] + 2) >> 2
+    gs = (g[0::2, 0::2] + g[0::2, 1::2] + g[1::2, 0::2] + g[1::2, 1::2] + 2) >> 2
+    bs = (b[0::2, 0::2] + b[0::2, 1::2] + b[1::2, 0::2] + b[1::2, 1::2] + 2) >> 2
+    u = np.clip(((-43 * rs - 85 * gs + 128 * bs + 128) >> 8) + 128, 0, 255).astype(np.uint8)
+    v = np.clip(((128 * rs - 107 * gs - 21 * bs + 128) >> 8) + 128, 0, 255).astype(np.uint8)
+    uv = np.empty((size // 2, size), dtype=np.uint8)
+    uv[:, 0::2] = u
+    uv[:, 1::2] = v
+    return y.tobytes() + uv.tobytes()
 
 STAGING_BUFFER_COUNT = 3
 # Poll sub-millisecond copies without a scheduler-quantized Sleep or a GPU wait.
-READBACK_POLL_US = 500
+READBACK_POLL_US = 150
 CREATE_WAITABLE_TIMER_HIGH_RESOLUTION = 0x2
 TIMER_MODIFY_STATE_AND_SYNCHRONIZE = 0x100002
 D3D11_MAP_READ = 1
@@ -63,11 +118,70 @@ def clock_us():
     counter=C.c_int64();kernel.QueryPerformanceCounter(C.byref(counter))
     return counter.value*1000000//frequency.value
 
+def list_outputs():
+    """Enumerate attached DXGI outputs on the primary adapter."""
+    pointers = []
+    outputs = []
+    try:
+        factory = C.c_void_p()
+        dxgi = C.WinDLL('dxgi')
+        dxgi.CreateDXGIFactory1.argtypes = [C.POINTER(GUID), C.POINTER(C.c_void_p)]
+        check(dxgi.CreateDXGIFactory1(C.byref(GUID('770aae78-f26f-4dba-a829-253c83d1b387')), C.byref(factory)))
+        pointers.append(factory)
+        adapter = C.c_void_p()
+        check(method(factory, 12, C.c_long, W.UINT, C.POINTER(C.c_void_p))(factory, 0, C.byref(adapter)))
+        pointers.append(adapter)
+        enum_outputs = method(adapter, 7, C.c_long, W.UINT, C.POINTER(C.c_void_p))
+        index = 0
+        while True:
+            output = C.c_void_p()
+            hr = enum_outputs(adapter, index, C.byref(output))
+            if hr & 0xffffffff == 0x887A0002:  # DXGI_ERROR_NOT_FOUND
+                break
+            check(hr)
+            pointers.append(output)
+            desc = OutputDesc()
+            check(method(output, 7, C.c_long, C.POINTER(OutputDesc))(output, C.byref(desc)))
+            r = desc.rect
+            outputs.append({
+                'index': index,
+                'name': desc.name,
+                'left': r.left,
+                'top': r.top,
+                'width': r.right - r.left,
+                'height': r.bottom - r.top,
+                'attached': bool(desc.attached),
+                'rotation': desc.rotation,
+            })
+            index += 1
+        return outputs
+    finally:
+        for pointer in reversed(pointers):
+            release(pointer)
+
+
+def select_output_index(monitor, desktop):
+    """Resolve an explicit monitor index or auto-select one matching desktop."""
+    if monitor is not None and monitor != 'auto':
+        return int(monitor)
+    outputs = [o for o in list_outputs() if o['attached']]
+    for out in outputs:
+        if (out['width'], out['height']) == tuple(desktop) and out['rotation'] == 1:
+            return out['index']
+    found = ', '.join(f"#{o['index']}:{o['width']}x{o['height']}" for o in outputs) or 'none'
+    raise ValueError(
+        f'Display mismatch: expected {desktop[0]}x{desktop[1]}, found [{found}]. '
+        'Switch desktop resolution in the Nano console or check Windows display settings.'
+    )
+
+
 class Capture:
-    def __init__(self,monitor=0,desktop=(2560,1440),size=640,crop_size=640):
+    def __init__(self,monitor='auto',desktop=(2560,1440),size=640,crop_size=640,pixel_format='bgr'):
         geometry(size,crop_size)
         if min(desktop)<crop_size:raise ValueError('Desktop is smaller than centre crop')
-        self.pointers=[];self.size=size;self.crop_size=crop_size;self.resize=None
+        monitor_index=select_output_index(monitor,desktop)
+        self.pointers=[];self.size=size;self.crop_size=crop_size;self.resize=None;self.monitor_index=monitor_index
+        self.pixel_format=pixel_format
         self._free_staging=[]
         self._pending=[]
         self._last_read_us=0
@@ -81,7 +195,7 @@ class Capture:
             check(method(factory,12,C.c_long,W.UINT,C.POINTER(C.c_void_p))(factory,0,C.byref(adapter)))
             self.pointers.append(adapter)
             output=C.c_void_p()
-            check(method(adapter,7,C.c_long,W.UINT,C.POINTER(C.c_void_p))(adapter,monitor,C.byref(output)))
+            check(method(adapter,7,C.c_long,W.UINT,C.POINTER(C.c_void_p))(adapter,monitor_index,C.byref(output)))
             self.pointers.append(output)
             output_desc=OutputDesc()
             check(method(output,7,C.c_long,C.POINTER(OutputDesc))(output,C.byref(output_desc)))
@@ -100,7 +214,11 @@ class Capture:
             self.pointers.append(self.duplicate)
             desc=DupDesc();method(self.duplicate,7,None,C.POINTER(DupDesc))(self.duplicate,C.byref(desc))
             if (desc.mode.width,desc.mode.height)!=tuple(desktop) or desc.mode.format!=87 or desc.rotation!=1:
-                raise ValueError('Capture requires unrotated native expected desktop in8-bit BGRA')
+                raise ValueError(
+                    f'Display #{monitor_index} is {desc.mode.width}x{desc.mode.height} '
+                    f'(format={desc.mode.format}, rotation={desc.rotation}), '
+                    f'expected unrotated {desktop[0]}x{desktop[1]} 8-bit BGRA'
+                )
             self.width,self.height=desktop
             self.refresh=desc.mode.refresh.numerator/max(1,desc.mode.refresh.denominator)
             left=(self.width-crop_size)//2;top=(self.height-crop_size)//2
@@ -176,9 +294,10 @@ class Capture:
             check(hr)
             try:
                 if result is None and captured>self._last_read_us:
-                    memory=(C.c_ubyte*(mapped.row_pitch*self.size)).from_address(mapped.data)
-                    bgra=np.ndarray((self.size,self.size,4),np.uint8,buffer=memory,strides=(mapped.row_pitch,4,1))
-                    raw=cv2.cvtColor(bgra,cv2.COLOR_RGBA2BGR if self.resize else cv2.COLOR_BGRA2BGR).tobytes()
+                    if getattr(self,'pixel_format','bgr')=='nv12':
+                        raw=pack_nv12(mapped.data,mapped.row_pitch,self.size,bool(self.resize))
+                    else:
+                        raw=pack_bgr(mapped.data,mapped.row_pitch,self.size,bool(self.resize))
                     self._last_read_us=captured
                     result=(raw,captured,clock_us())
             finally:

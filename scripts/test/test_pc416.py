@@ -107,5 +107,36 @@ class GeometryTests(unittest.TestCase):
         source.configure('delta-force',640,640)
         source.configure('delta-force',640,1280)
         self.assertEqual(source.generation,4)
+        source.configure('delta-force',640,640,(1920,1080))
+        self.assertEqual(source.desktop,(1920,1080))
+        self.assertEqual(source.generation,5)
+
+    @unittest.skipUnless(sys.platform=='win32','Windows sender config and BGRA packing')
+    def test_resolve_nano_config_and_bgra_packing_parity(self):
+        import numpy as np,pc_dxgi
+        from pc_capture import resolve_nano_config
+        state={'service':{'game':'apex','pc_game_code':3,'pc_geometry':[640,640],'pc_desktop':[1920,1080]},
+               'games':[{'id':'apex','profile':{'capture':{'source':'pc','pc':{'input_size':640,'crop_size':640,'desktop_width':2560,'desktop_height':1440}}}}]}
+        self.assertEqual(resolve_nano_config(state),('p3',640,640,(1920,1080)))
+        self.assertEqual(resolve_nano_config(state,(3840,2160)),('p3',640,640,(3840,2160)))
+        # A console that reports no code leaves the sender idle instead of
+        # guessing a slot, and the same holds without a desktop geometry.
+        state['service'].pop('pc_game_code')
+        self.assertEqual(resolve_nano_config(state),(None,0,0,None))
+        state['service']['pc_game_code']=3
+        state['service'].pop('pc_desktop')
+        self.assertEqual(resolve_nano_config(state),(None,0,0,None))
+        rng=np.random.default_rng(77)
+        buf=rng.integers(0,256,(17,17*4+12),dtype=np.uint8)
+        view=np.ndarray((17,17,4),np.uint8,buffer=buf,strides=(buf.strides[0],4,1))
+        for swap in (False,True):
+            expected=np.ascontiguousarray(view[:,:,2::-1] if swap else view[:,:,:3]).tobytes()
+            self.assertEqual(pc_dxgi.pack_bgr(buf.ctypes.data,buf.strides[0],17,swap),expected)
+            old_dll,old_cv2=pc_dxgi._pack_dll,pc_dxgi.cv2
+            try:
+                pc_dxgi._pack_dll=None;pc_dxgi.cv2=None
+                self.assertEqual(pc_dxgi.pack_bgr(buf.ctypes.data,buf.strides[0],17,swap),expected)
+            finally:
+                pc_dxgi._pack_dll,pc_dxgi.cv2=old_dll,old_cv2
 
 if __name__=='__main__':unittest.main()

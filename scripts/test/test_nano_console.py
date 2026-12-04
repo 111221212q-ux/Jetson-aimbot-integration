@@ -374,4 +374,37 @@ class ConsoleTests(unittest.TestCase):
             finally:server.shutdown();thread.join()
 
 
+    def test_pc_desktop_switch_and_portable_bundle_download(self):
+        before=self.console.profile('delta-force')
+        before['contract']['input']['shape']=[1,3,640,640]
+        before['capture']['source']='pc'
+        before['capture'].setdefault('pc',{}).update(input_size=640,crop_size=1280,desktop_width=2560,desktop_height=1440)
+        (self.root/'profiles/delta-force.json').write_text(json.dumps(before),encoding='utf-8')
+        saved=self.console.save('delta-force',{'capture':{'pc':{'desktop_width':1920,'desktop_height':1080}}})
+        self.assertEqual((saved['capture']['pc']['desktop_width'],saved['capture']['pc']['desktop_height']),(1920,1080))
+        self.assertEqual(saved['capture']['pc']['crop_size'],640)
+        with self.assertRaises(ValueError):
+            self.console.save('delta-force',{'capture':{'pc':{'desktop_width':1920,'desktop_height':1200}}})
+        server=ThreadingHTTPServer(('127.0.0.1',0),handler(self.console,'testtoken'))
+        thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+        self.addCleanup(server.server_close);self.addCleanup(server.shutdown)
+        url=f'http://127.0.0.1:{server.server_port}'
+        opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        self.assertFalse(self.console.pc_client_info()['ready'])
+        with self.assertRaises(urllib.error.HTTPError) as missing:
+            opener.open(url+'/download/display-link.zip')
+        self.assertEqual(missing.exception.code,404)
+        bundle=self.console.pc_client_path()
+        bundle.parent.mkdir(parents=True,exist_ok=True)
+        payload=b'PK\x03\x04portable-test-bundle'
+        bundle.write_bytes(payload)
+        info=self.console.pc_client_info()
+        self.assertTrue(info['ready'])
+        self.assertEqual(info['size_bytes'],len(payload))
+        with opener.open(url+'/download/display-link.zip') as response:
+            self.assertEqual(response.status,200)
+            self.assertEqual(response.read(),payload)
+            self.assertIn('display-link.zip',response.headers.get('Content-Disposition',''))
+
+
 if __name__=='__main__':unittest.main()

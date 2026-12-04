@@ -70,6 +70,7 @@ void law_tick(const LawIn& in, LawOut& out) {
     static bool hip_latched=false, previous_middle=true;
     bool tracking=false;
     bool hip_continuous=false;
+    bool hip_has_target=false;
     bool derivative_active=false;
 
     auto now=std::chrono::steady_clock::now();
@@ -154,6 +155,7 @@ void law_tick(const LawIn& in, LawOut& out) {
             }
             double age=elapsed_ms(now,tp);
             if (valid&&age<TARGET_STALE_MS) {
+                hip_has_target=hip_continuous;
                 const float max_v=g_max_v.load(), fov_r=g_fov_radius.load()/source.pixels_per_unit;
                 // pad: 逐轴速度帽 = 该轴有效满偏屏速 (注入打满即该轴满偏行程);
                 //   spd 调大抬帽。-x 限制积分和估计器所用的速度，输出可独立限幅。
@@ -260,6 +262,15 @@ void law_tick(const LawIn& in, LawOut& out) {
 
     derivative_ready=derivative_active;
     g_hip_continuous.store(hip_continuous);
+    if(in.middle_hip_toggle){
+        auto status=HipTrackStatus::Disabled;
+        if(assistance&&!cal.active){
+            if(!hip_latched)status=HipTrackStatus::Off;
+            else if(!hip_continuous)status=HipTrackStatus::Paused;
+            else status=hip_has_target?HipTrackStatus::Tracking:HipTrackStatus::Waiting;
+        }
+        g_hip_track_status.store(status,std::memory_order_relaxed);
+    }
     g_aim_tracking.store(tracking);
     if(!tracking)w_state=0;
     if (!in.pad) {

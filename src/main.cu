@@ -73,6 +73,7 @@
 #include "core/fire_burst.h"
 #include "core/control.h"
 #include "core/recoil.h"
+#include "io/direction_alert.h"
 #include "core/state.h"
 #include "io/calib_run.h"
 #include "io/capture.h"
@@ -169,9 +170,11 @@ int main(int argc, char* argv[]) {
     std::array<int,3> sniper_ads_ms{-1,-1,-1};
     SniperAdsGate sniper_ads;
     bool primary_recoil_slot=false, secondary_recoil_slot=false;
+    bool recoil_hip_fire=false;
     Recoil recoil_machine;
     std::string auto_fire_classes;
-    std::string class_offsets,class_pixel_offsets,class_min_heights,target_min_heights,ads_classes,hid_device="/dev/hidg0";
+    std::string class_offsets,class_pixel_offsets,class_min_heights,target_min_heights,ads_classes;
+    std::string hid_device="/dev/hidg0";
     int fire_ms=300; double auto_s=10;
     int cooldown_ms=500; int jpeg_q=95;
 
@@ -198,6 +201,7 @@ int main(int argc, char* argv[]) {
         else if (arg=="-r"&&i+1<argc) a_r=argv[++i];
         else if (arg=="-D"&&i+1<argc) a_D=argv[++i];
         else if (arg=="-M"&&i+1<argc) a_M=argv[++i];
+        else if (arg=="--recoil-hip-fire") recoil_hip_fire=true;
         else if ((arg=="--recoil-data"||arg=="--recoil-slot1"||arg=="--recoil-slot2")&&i+1<argc) {
             const int slot=arg=="--recoil-data"?0:arg.back()-'0';
             const std::string payload=argv[++i];
@@ -263,6 +267,7 @@ int main(int argc, char* argv[]) {
         else if (arg=="--max-frames"&&i+1<argc) capture.max_frames=std::stoi(argv[++i]);
         else if (arg=="--hid-device"&&i+1<argc) hid_device=argv[++i];
         else if (arg=="--telemetry"&&i+1<argc) capture.telemetry=argv[++i];
+        else if (arg=="--calib-profile"&&i+1<argc) capture.calib_profile=argv[++i];
         else if (arg=="--direction-alert"&&i+2<argc) {
             capture.direction_game=argv[++i];direction_classes=argv[++i];
         }
@@ -354,6 +359,7 @@ int main(int argc, char* argv[]) {
                 "  --pc-crop-size 416|640|932|1280 (matched to the model input)\n"
                 "  --cuda-graph captures fixed-device preprocess/inference/output operations\n"
                 "  --recoil-data <NRC1 through NRC5 timed curve> supports HIDG or SIM observe mode\n"
+                "  --recoil-hip-fire allows manual hip-fire recoil compensation while continuous hip tracking is on\n"
                 "  --recoil-slot1 <curve|off> optional primary weapon in HIDG\n"
                 "  --recoil-slot2 <curve|off> activate second weapon for 20 seconds with Mouse5 in HIDG\n"
                 "  --secondary-auto-fire enable automatic fire while the temporary second slot is active\n"
@@ -762,6 +768,8 @@ int main(int argc, char* argv[]) {
 
     std::cout<<"✅ "<<DEFAULT_FREQ<<"Hz 运行中, Ctrl+C 停止\n";
     if(middle_hip_toggle)std::cout<<"[HIP_TRACK] off (middle button toggle available)\n";
+    const std::string hip_game=gadget_mode&&capture.direction_game=="delta-force"?capture.direction_game:"";
+    DirectionAlert hip_status(hip_game);
     AutoFlash auto_flash;
     FireBurst fire_burst;
     if(capture.auto_flash_height)std::cout<<"[AUTO_FLASH] Mouse4 threshold "<<capture.auto_flash_height
@@ -821,9 +829,14 @@ int main(int argc, char* argv[]) {
                 // Even a one-tick press may already have reached the host.
                 const bool automatic=!recoil_config.reference_mode&&!physical_left&&auto_accepted;
                 const bool firing=automatic||recoil_firing(physical_left,auto_requested,auto_accepted);
+                const auto now=std::chrono::steady_clock::now().time_since_epoch();
+                const bool hip_armed=recoil_hip_fire&&g_hip_continuous.load();
+                const bool view_active=recoil_view_active((b&RIGHT_KEY)!=0,hip_armed,physical_left,
+                    capture.source!="pc"||pc_capture_valid_until_us.load()>
+                        std::chrono::duration_cast<std::chrono::microseconds>(now).count());
                 return recoil_machine.step(recoil_config,
-                    std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(),
-                    permitted,(b&RIGHT_KEY)!=0,firing,automatic);
+                    std::chrono::duration<double,std::milli>(now).count(),
+                    permitted,view_active,firing,automatic);
             };
             RecoilDecision recoil;
             if(recoil_config.reference_mode){
@@ -872,6 +885,8 @@ int main(int argc, char* argv[]) {
                              <<" dy="<<(int16_t)(rpt[5]|(rpt[6]<<8))<<" output=disabled\n";
                 }
             }
+            if(hip_status.due(std::chrono::steady_clock::now()))
+                hip_status.publish_hip(unsigned(g_hip_track_status.load(std::memory_order_relaxed)));
             auto_fire_status(active_fire_config,fire);
             {static auto status_at=std::chrono::steady_clock::now()-std::chrono::seconds(1);
              auto stamp=std::chrono::steady_clock::now();

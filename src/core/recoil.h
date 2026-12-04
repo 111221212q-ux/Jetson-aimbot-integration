@@ -73,6 +73,9 @@ struct RecoilDecision {
 inline bool recoil_firing(bool physical_left,bool auto_requested,bool auto_accepted){
     return physical_left||(auto_requested&&auto_accepted);
 }
+inline bool recoil_view_active(bool ads,bool hip_armed,bool physical_left,bool capture_fresh){
+    return ads||(hip_armed&&physical_left&&capture_fresh);
+}
 class Recoil {
     bool firing_=false,cancelled_=false,finished_=false;
     bool automatic_burst_=false;

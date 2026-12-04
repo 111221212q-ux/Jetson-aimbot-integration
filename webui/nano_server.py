@@ -32,6 +32,21 @@ def handler(console,token,visual=None):
             if path=='/api/state':return self.send(200,console.state())
             if path=='/api/visual-radar':
                 return self.send(200,visual.state() if visual else {'game':None,'mask':0})
+            if path=='/download/display-link.zip':
+                bundle=console.pc_client_path()
+                if not bundle.is_file():return self.send(404,{'error':'电脑端便携包尚未生成'})
+                stat=bundle.stat()
+                self.send_response(200)
+                self.send_header('Content-Type','application/zip')
+                self.send_header('Content-Disposition',f'attachment; filename="{bundle.name}"')
+                self.send_header('Content-Length',str(stat.st_size))
+                self.send_header('Cache-Control','no-store')
+                self.send_header('X-Content-Type-Options','nosniff')
+                self.end_headers()
+                with bundle.open('rb') as stream:
+                    for chunk in iter(lambda:stream.read(262144),b''):
+                        self.wfile.write(chunk)
+                return
             files={'/':('index.html','text/html; charset=utf-8'),'/app.js':('app.js','text/javascript; charset=utf-8'),'/style.css':('style.css','text/css; charset=utf-8')}
             files['/recoil.js']=('recoil.js','text/javascript; charset=utf-8')
             if path not in files:return self.send(404,{'error':'页面不存在'})

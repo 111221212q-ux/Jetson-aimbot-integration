@@ -327,8 +327,10 @@ static constexpr uint8_t MOUSE_CONFIG[34] = {
 static_assert(MOUSE_CONFIG[2] == sizeof(MOUSE_CONFIG) && MOUSE_CONFIG[3] == 0,
               "配置节 wTotalLength 必须等于数组全长");
 
+// 无序列号: 常见有线鼠标不提供, 且固定编号会让每台部署设备在主机侧互相可关联.
+// iSerialNumber=0 时主机不下发该串请求, 表中也就不存在这一项.
 static const UsbRawStringDef MOUSE_STRINGS[] = {
-    { 1, "Generic" }, { 2, "USB Mouse" }, { 3, "000000000001" },
+    { 1, "Generic" }, { 2, "USB Mouse" },
 };
 
 // 设备限定符: 高速设备必答 (USB 2.0 §9.6.2) — bMaxPacketSize0 与设备描述符一致
@@ -352,7 +354,7 @@ static UsbRawDeviceDef build_mouse_usb() {
     dev.bcdDevice        = 0x0300;
     dev.iManufacturer    = 1;
     dev.iProduct         = 2;
-    dev.iSerialNumber    = 3;
+    dev.iSerialNumber    = 0;                 // 见字符串表注 (不提供序列号)
     dev.bNumConfigurations = 1;
 
     d.qualifier          = &MOUSE_QUALIFIER;

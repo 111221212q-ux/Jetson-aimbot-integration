@@ -45,8 +45,15 @@ public:
         return true;
     }
     void publish(uint16_t mask) const {
+        send(1,mask);
+    }
+    void publish_hip(unsigned status) const {
+        send(2,status);
+    }
+private:
+    void send(unsigned channel,unsigned value) const {
         char packet[32];
-        const int len=std::snprintf(packet,sizeof(packet),"1 %s %u",game_.c_str(),unsigned(mask));
+        const int len=std::snprintf(packet,sizeof(packet),"%u %s %u",channel,game_.c_str(),value);
         if(len>0&&size_t(len)<sizeof(packet))
             sendto(socket_,packet,size_t(len),MSG_DONTWAIT,reinterpret_cast<const sockaddr*>(&receiver_),sizeof(receiver_));
     }

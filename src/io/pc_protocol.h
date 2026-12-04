@@ -12,7 +12,7 @@ constexpr uint32_t width=640,height=640,raw_size=width*height*3;
 inline bool geometry(uint32_t wire,uint32_t crop){return (wire==640&&(crop==640||crop==1280))||(wire==416&&(crop==416||crop==932));}
 inline uint16_t version_for(uint32_t wire,uint32_t crop){return wire==width&&crop==width?1:2;}
 enum Kind:uint16_t {Ping=1,Pong,Hello,Frame,Ack,Status};
-enum Codec:uint32_t {Raw=0,Zstd=1,ZstdXor=2,ZstdFilter=3,ZstdFilter4=4};
+enum Codec:uint32_t {Raw=0,Zstd=1,ZstdXor=2,ZstdFilter=3,ZstdFilter4=4,RawNv12=5};
 constexpr uint32_t decoded_flag=1,published_flag=2;
 struct Header {
     uint16_t kind=0;
@@ -59,14 +59,14 @@ inline bool unpack(const uint8_t* b,size_t size,Header& h){
 inline bool frame_shape(const Header& h,uint32_t desktop_w,uint32_t desktop_h,
                         uint64_t previous,uint64_t base,size_t payload_bound,
                         uint32_t wire=640,uint32_t crop=640){
-    const size_t expected_raw=size_t(wire)*wire*3;
+    const size_t expected_raw=(h.codec==RawNv12)?(size_t(wire)*wire*3/2):(size_t(wire)*wire*3);
     return geometry(wire,crop)&&h.version==version_for(wire,crop)&&
         (h.version==1||(h.aux1==crop&&h.aux2==0&&h.codec!=ZstdXor))&&
         h.kind==Frame&&h.width==wire&&h.height==wire&&h.raw_len==expected_raw&&
         h.desktop_width==desktop_w&&h.desktop_height==desktop_h&&h.sequence>previous&&
         h.sequence<=uint64_t(std::numeric_limits<int64_t>::max())&&
-        h.capture_us>0&&h.send_us>=h.capture_us&&h.payload_len>0&&h.payload_len<=payload_bound&&h.codec<=ZstdFilter4&&
-        (h.codec!=Raw||h.payload_len==expected_raw)&&
+        h.capture_us>0&&h.send_us>=h.capture_us&&h.payload_len>0&&h.payload_len<=payload_bound&&h.codec<=RawNv12&&
+        ((h.codec!=Raw&&h.codec!=RawNv12)||h.payload_len==expected_raw)&&
         (h.codec!=ZstdXor||(base>0&&h.aux1>0&&uint64_t(h.aux1)==base));
 }
 inline bool mapped_capture(const Header& h,int64_t& result){

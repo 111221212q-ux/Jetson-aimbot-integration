@@ -89,3 +89,9 @@ std::vector<Detection> nms(const std::vector<Detection>& dets, float thr);
 // BGR (HWC) → RGB CHW 归一化预处理; is_float 选 float/half 输出布局
 void launchPreprocess(const uint8_t* d_bgr, void* d_out, int w, int h,
                       bool is_float, cudaStream_t stream);
+// Full-range BT.601 NV12 → RGB CHW 归一化预处理
+void launchPreprocessNv12(const uint8_t* d_nv12, void* d_out, int w, int h,
+                          bool is_float, cudaStream_t stream);
+// Full-range BT.601 NV12 → BGR (HWC) on GPU (used when reticle model requires BGR)
+void launchNv12ToBgr(const uint8_t* d_nv12, uint8_t* d_bgr, int w, int h,
+                     cudaStream_t stream);

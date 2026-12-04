@@ -36,4 +36,5 @@ public:
         if(executable_){cudaGraphExecDestroy(executable_);executable_=nullptr;}
         if(graph_){cudaGraphDestroy(graph_);graph_=nullptr;}
     }
+    void reset(){close();attempted_=false;}
 };

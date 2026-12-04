@@ -184,7 +184,7 @@ const recoilUI={
   if(!state)return;
   $('recoil_fields').disabled=busy||!draft;$('recoil_save').disabled=$('recoil_apply').disabled=busy||!draft;
   $('recoil_import').disabled=busy||!draft||!['delta-force','apex'].includes(selected);
-  const r=state.recoil_status,reasons={disabled:'已关闭',waiting_fire:'等待开镜开火',finishing_shot:'正在完成已开始的射击补偿',charging:'正在等待首发蓄力',waiting_ads:'等待按住右键',waiting_slot_release:'已切枪，等待松开开火',disarmed:'辅助或标定状态未允许',timing_gap:'时序中断，松开开火后重试',magazine_complete:'本轮弹匣补偿结束',active:'压枪中',observe:'仅观察曲线'};
+  const r=state.recoil_status,reasons={disabled:'已关闭',waiting_fire:selected==='delta-force'?'等待开火':'等待开镜开火',finishing_shot:'正在完成已开始的射击补偿',charging:'正在等待首发蓄力',waiting_ads:selected==='delta-force'?'等待开镜或中键腰射辅助（有效画面）':'等待按住右键',waiting_slot_release:'已切枪，等待松开开火',disarmed:'辅助或标定状态未允许',timing_gap:'时序中断，松开开火后重试',magazine_complete:'本轮弹匣补偿结束',active:'压枪中',observe:'仅观察曲线'};
   const share=r?.mode==='combined'?` · 下拉 ${r.combined_direct_percent??50}%`:'';
   const slot=r?.weapon_slot?`${r.weapon_slot} 号枪 · `:'';
   const mode=r?.mode?slot+recoilModes[r.mode]+share+' · ':'';

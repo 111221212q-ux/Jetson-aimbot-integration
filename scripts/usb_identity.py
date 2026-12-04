@@ -16,6 +16,18 @@ DATA=ROOT/'build/usb-identity'
 UNIT='jetson-aimbot-passthrough.service'
 FIELDS=('idVendor','idProduct','strings/0x409/manufacturer','strings/0x409/product')
 
+# Identities this tool can write. `factory` keeps the identity the L4T image
+# ships, which is the one a host sees from a plain development board and the
+# only one whose interfaces and product claim agree. A vendor identity is a
+# claim about a specific product: when the interface layout cannot match that
+# product, the claim is more visible than no claim at all, because the host
+# binds vendor drivers that then fail on the interfaces they do not recognise.
+IDENTITIES={
+    'factory': None,
+    'razer': {'idVendor':'0x1532','idProduct':'0x0099',
+              'strings/0x409/manufacturer':'Razer','strings/0x409/product':'Razer Basilisk V3'},
+}
+
 
 def run(args,check=True):
     return subprocess.run(args,check=check,text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=20)
@@ -51,21 +63,25 @@ def write_identity(values,udc):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action',choices=('apply','watchdog','confirm','restore','boot'))
+    parser.add_argument('--identity',choices=sorted(IDENTITIES),default='factory',
+                        help='identity apply writes; factory keeps the image default')
     args=parser.parse_args()
     if os.geteuid()!=0:raise SystemExit('Root required')
     DATA.mkdir(parents=True,exist_ok=True)
     if args.action=='boot':
-        values=dict(zip(FIELDS,('0x1532','0x0099','Razer','Razer Basilisk V3')))
-        if all((GADGET/field).read_text().strip()==value for field,value in values.items()):return
+        # Boot restores the image identity instead of overwriting it. A host that
+        # has seen this unit before keeps one stable device entry, and no unit
+        # advertises a product whose interfaces it does not implement.
+        if not (DATA/'original.json').exists():return
+        old=json.loads((DATA/'original.json').read_text())
+        if all((GADGET/field).read_text().strip()==old[field] for field in FIELDS):return
         active=run(['systemctl','show',UNIT,'-p','MainPID','--value']).stdout.strip()
         if active not in ('','0'):raise ValueError('Boot identity must run before the mouse process')
         udc=(GADGET/'UDC').read_text().strip()
         if not udc:raise ValueError('No bound gadget to configure')
-        write_identity(values,udc)
+        write_identity(old,udc)
         return
     if args.action=='confirm':
-        if (GADGET/'idVendor').read_text().strip()!='0x1532' or (GADGET/'idProduct').read_text().strip()!='0x0099':
-            raise ValueError('Expected Razer identity is not active')
         (DATA/'confirmed').write_text(str(time.time()))
         print('Identity confirmed; rollback timer released')
         return
@@ -94,10 +110,10 @@ def main():
     run(['systemd-run','--unit=nano-usb-identity-recovery','--collect','--property=RuntimeMaxSec=240',
          '/usr/bin/python3',str(Path(__file__).resolve()),'watchdog'])
     run(['systemctl','stop',UNIT],check=False)
-    values=dict(zip(FIELDS,('0x1532','0x0099','Razer','Razer Basilisk V3')))
+    values=IDENTITIES[args.identity] or old
     try:
         write_identity(values,old['udc']);start(old['argv'])
-        print('Razer identity applied; waiting for host verification',flush=True)
+        print(f'{args.identity} identity applied; waiting for host verification',flush=True)
     except Exception:
         write_identity(old,old['udc']);start(old['argv'])
         raise

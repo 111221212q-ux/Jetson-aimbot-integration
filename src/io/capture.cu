@@ -13,6 +13,7 @@
 #include "core/auto_flash.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -23,7 +24,9 @@
 #include <memory>
 #include <random>
 #include <sstream>
+#include <sys/wait.h>
 #include <thread>
+#include <unistd.h>
 #include <vector>
 
 #include <cuda_fp16.h>
@@ -191,9 +194,17 @@ void ai_thread(std::string model_path, int target_cls,
     size_t ivol=volume(real_in),ovol=volume(out_dims);
     size_t ibytes=ivol*elemSize(in_dt),obytes=ovol*elemSize(out_dt);
     size_t bgr_bytes=(size_t)cap_w*cap_h*3;
-    void *d_in=nullptr,*d_out=nullptr,*d_bgr=nullptr,*d_model_bgr=nullptr,*h_out=nullptr;
+    size_t nv12_bytes=(size_t)cap_w*cap_h*3/2;
+    void *d_in=nullptr,*d_out=nullptr,*d_bgr=nullptr,*d_model_bgr=nullptr,*d_reticle_bgr=nullptr,*h_out=nullptr,*h_bgr=nullptr;
     CHECK_CUDA(cudaMalloc(&d_in,ibytes)); CHECK_CUDA(cudaMalloc(&d_out,obytes));
-    CHECK_CUDA(cudaMalloc(&d_bgr,bgr_bytes));
+    if (reticle_enabled) CHECK_CUDA(cudaMalloc(&d_reticle_bgr,bgr_bytes));
+    // Unified zero-copy host/device input buffer avoids pageable H2D staging on Jetson.
+    bool mapped_bgr=(cudaHostAlloc(&h_bgr,bgr_bytes,cudaHostAllocMapped)==cudaSuccess &&
+                     cudaHostGetDevicePointer(&d_bgr,h_bgr,0)==cudaSuccess);
+    if (!mapped_bgr) {
+        if (h_bgr) { cudaFreeHost(h_bgr); h_bgr=nullptr; }
+        CHECK_CUDA(cudaMalloc(&d_bgr,bgr_bytes));
+    }
     bool need_crop=(iw!=cap_w||ih!=cap_h);
     if (need_crop) CHECK_CUDA(cudaMalloc(&d_model_bgr,(size_t)iw*ih*3));
     else d_model_bgr=d_bgr;
@@ -204,6 +215,7 @@ void ai_thread(std::string model_path, int target_cls,
     ctx->setTensorAddress(in_name.c_str(),d_in);
     ctx->setTensorAddress(out_name.c_str(),d_out);
     TrtGraph inference_graph,reticle_graph;
+    bool graph_is_nv12=false,reticle_graph_is_nv12=false;
 
     int crop_x=(cam_w-cap_w)/2, crop_y=(cam_h-cap_h)/2;
     std::string base="v4l2src device="+cam_dev+" ! video/x-raw,format=NV12,width="
@@ -301,6 +313,43 @@ void ai_thread(std::string model_path, int target_cls,
     uint64_t reported_input=0,reported_inferences=0,completed_inferences=0;
     uint64_t supported_head_gaps=0;
     std::vector<double> processing_samples,source_age_samples;
+    std::deque<double> normal_proc_ring;
+    auto write_calib_profile=[&](const CalResult& cr,double proc_p50)->bool{
+        if(options.calib_profile.empty())return false;
+        const size_t slash=options.calib_profile.rfind('/');
+        if(slash==std::string::npos)return false;
+        const std::string prof_dir=options.calib_profile.substr(0,slash);
+        const size_t pslash=prof_dir.rfind('/');
+        if(pslash==std::string::npos)return false;
+        const std::string helper=prof_dir.substr(0,pslash)+"/scripts/calib_writeback.py";
+        auto fmt=[](double v,int prec){
+            char buf[32];snprintf(buf,sizeof(buf),"%.*f",prec,v);return std::string(buf);
+        };
+        std::vector<std::string> args={
+            "/usr/bin/python3",helper,
+            "--profile",options.calib_profile,
+            "--channel-ms",fmt(cr.l_est,2),
+            "--proc-ms",fmt(proc_p50,4),
+            "--mad-ms",fmt(cr.used_edges?cr.l_stop_mad:cr.l_tail_mad,2),
+            "--readings",std::to_string(cr.used_edges?cr.l_stop_n:cr.l_tail_n),
+            "--stop-ms",fmt(cr.l_stop,2),
+            "--onset-ms",fmt(cr.l_onset,2),
+            "--sample-interval-ms",fmt(cr.dt_ms,3)
+        };
+        if(cr.l_axis_n[0]>0&&cr.l_axis_n[1]>0){
+            args.push_back("--x-ms");args.push_back(fmt(cr.l_axis[0],2));
+            args.push_back("--y-ms");args.push_back(fmt(cr.l_axis[1],2));
+        }
+        std::vector<char*> cargv;cargv.reserve(args.size()+1);
+        for(auto& s:args)cargv.push_back(s.data());
+        cargv.push_back(nullptr);
+        pid_t pid=fork();
+        if(pid<0)return false;
+        if(pid==0){execv(cargv[0],cargv.data());_exit(127);}
+        int status=0;
+        while(waitpid(pid,&status,0)<0){if(errno!=EINTR)return false;}
+        return WIFEXITED(status)&&WEXITSTATUS(status)==0;
+    };
     auto report_pipeline=[&]{
         auto stamp=std::chrono::steady_clock::now();
         double seconds=std::chrono::duration<double>(stamp-pipeline_at).count();
@@ -391,9 +440,11 @@ void ai_thread(std::string model_path, int target_cls,
         }
         const auto processing_start=std::chrono::steady_clock::now();
         ++total_frames;
-        if (frame.cols!=(full_frames?cam_w:cap_w)||frame.rows!=(full_frames?cam_h:cap_h)) {
+        const bool frame_nv12=pc_input&&!letterbox&&!need_crop&&frame.type()==CV_8UC1&&frame.cols==cap_w&&frame.rows==(cap_h*3/2);
+        if (!frame_nv12&&(frame.cols!=(full_frames?cam_w:cap_w)||frame.rows!=(full_frames?cam_h:cap_h))) {
             fail("Capture geometry differs from configured source dimensions"); break;
         }
+        if(pc_input)pc_capture_valid_until_us.store(frame_source.valid_until_us);
         const float conf_thr=g_conf_thr.load(), y_off_pct=g_y_off_pct.load(),
                     fov_r=g_fov_radius.load(), max_v=g_max_v.load();
 
@@ -422,15 +473,33 @@ void ai_thread(std::string model_path, int target_cls,
         auto include_class=[&](int id){return detect_class(id)||(show_direction&&direction_class(id))||
                                                 (observe_support&&id==options.support_body_class);};
         if (!cal_collecting) {
-        if (letterbox) {
+        if (frame_nv12!=graph_is_nv12) { inference_graph.reset(); graph_is_nv12=frame_nv12; }
+        if (frame_nv12!=reticle_graph_is_nv12) { reticle_graph.reset(); reticle_graph_is_nv12=frame_nv12; }
+        if (frame_nv12) {
+            if (mapped_bgr) {
+                std::memcpy(h_bgr,cap_img.data,nv12_bytes);
+            } else {
+                CHECK_CUDA(cudaMemcpyAsync(d_bgr,cap_img.data,nv12_bytes,cudaMemcpyHostToDevice,stream));
+            }
+        } else if (letterbox) {
             model_image=cv::Mat(ih,iw,CV_8UC3,cv::Scalar(114,114,114));
             cv::resize(cap_img,model_image(cv::Rect(lb_x,lb_y,lb_w,lb_h)),cv::Size(lb_w,lb_h));
             CHECK_CUDA(cudaMemcpy2DAsync(d_model_bgr,(size_t)iw*3,model_image.data,model_image.step,
                          (size_t)iw*3,ih,cudaMemcpyHostToDevice,stream));
         } else {
-        CHECK_CUDA(cudaMemcpy2DAsync(d_bgr,(size_t)cap_w*3,
-                     cap_img.data,cap_img.step,
-                     (size_t)cap_w*3,cap_h,cudaMemcpyHostToDevice,stream));
+        if (mapped_bgr) {
+            if (cap_img.isContinuous() && cap_img.step==(size_t)cap_w*3) {
+                std::memcpy(h_bgr,cap_img.data,bgr_bytes);
+            } else {
+                auto* dst=static_cast<uint8_t*>(h_bgr);
+                const size_t row_bytes=(size_t)cap_w*3;
+                for (int r=0;r<cap_h;++r) std::memcpy(dst+r*row_bytes,cap_img.ptr(r),row_bytes);
+            }
+        } else {
+            CHECK_CUDA(cudaMemcpy2DAsync(d_bgr,(size_t)cap_w*3,
+                         cap_img.data,cap_img.step,
+                         (size_t)cap_w*3,cap_h,cudaMemcpyHostToDevice,stream));
+        }
         if (need_crop) {
             const uint8_t* src=(const uint8_t*)d_bgr+(size_t)m_off_y*cap_w*3+m_off_x*3;
             CHECK_CUDA(cudaMemcpy2DAsync(d_model_bgr,(size_t)iw*3,
@@ -439,14 +508,22 @@ void ai_thread(std::string model_path, int target_cls,
         }
         }
         auto inference_body=[&]{
-            launchPreprocess((const uint8_t*)d_model_bgr,d_in,iw,ih,
-                             in_dt==nvinfer1::DataType::kFLOAT,stream);
+            if (frame_nv12)
+                launchPreprocessNv12((const uint8_t*)d_model_bgr,d_in,iw,ih,
+                                     in_dt==nvinfer1::DataType::kFLOAT,stream);
+            else
+                launchPreprocess((const uint8_t*)d_model_bgr,d_in,iw,ih,
+                                 in_dt==nvinfer1::DataType::kFLOAT,stream);
             if(!ctx->enqueueV3(stream))return false;
             return cudaMemcpyAsync(h_out,d_out,obytes,cudaMemcpyDeviceToHost,stream)==cudaSuccess;
         };
         if(!inference_graph.run(stream,options.cuda_graph,inference_body)){fail("TensorRT execution failed");break;}
         if(reticle_enabled){
             auto enqueue_reticle=[&]{
+                if(frame_nv12&&d_reticle_bgr){
+                    launchNv12ToBgr((const uint8_t*)d_bgr,(uint8_t*)d_reticle_bgr,cap_w,cap_h,stream);
+                    return reticle_model.enqueue_device(static_cast<const uint8_t*>(d_reticle_bgr),cap_w,cap_h,stream);
+                }
                 return reticle_model.enqueue_device(static_cast<const uint8_t*>(d_bgr),cap_w,cap_h,stream);
             };
             const bool queued=pc_input?reticle_graph.run(stream,options.cuda_graph,enqueue_reticle):
@@ -659,7 +736,12 @@ void ai_thread(std::string model_path, int target_cls,
             selection.reseed||source_reseed||ballistic_switch,ads_only(best_class),&fire,frame_source,
             pc_ads_reversal,observed_x_us);
         ++completed_inferences;
-        processing_samples.push_back(elapsed_ms(std::chrono::steady_clock::now(),processing_start));
+        const double proc_this_ms=elapsed_ms(std::chrono::steady_clock::now(),processing_start);
+        processing_samples.push_back(proc_this_ms);
+        if(!cal_collecting&&proc_this_ms>0.5){
+            normal_proc_ring.push_back(proc_this_ms);
+            while(normal_proc_ring.size()>120)normal_proc_ring.pop_front();
+        }
         if(pc_input)source_age_samples.push_back(double(pc_steady_us()-pc_meta.capture_us)/1000);
 
         if (cal_collecting) {
@@ -667,13 +749,14 @@ void ai_thread(std::string model_path, int target_cls,
             //   (先裁切后压缩: 裁切保证标定场居中且与模型解耦, 压缩决定算力; 采样
             //   几何与两方案对照见 core/calib.h 文件头)
             const auto t_smp0=std::chrono::steady_clock::now();
-            cv::Mat calibration_image=cap_img;
+            cv::Mat calibration_image=frame_nv12?cap_img(cv::Rect(0,0,cap_w,cap_h)):cap_img;
             if(pc_input&&source_per_wire!=1)
-                cv::resize(cap_img,calibration_image,cv::Size(options.pc_crop_size,options.pc_crop_size),0,0,cv::INTER_LINEAR);
+                cv::resize(calibration_image,calibration_image,cv::Size(options.pc_crop_size,options.pc_crop_size),0,0,cv::INTER_LINEAR);
             const CalCropRect cr=calib_crop_rect(calibration_image.cols,calibration_image.rows);
             const float sample_to_native=float(cr.w)/CALIB_CROP_PX;
             cv::Mat gray,dm;
-            cv::cvtColor(calibration_image(cv::Rect(cr.x,cr.y,cr.w,cr.h)),gray,cv::COLOR_BGR2GRAY);
+            if(frame_nv12) gray=calibration_image(cv::Rect(cr.x,cr.y,cr.w,cr.h));
+            else cv::cvtColor(calibration_image(cv::Rect(cr.x,cr.y,cr.w,cr.h)),gray,cv::COLOR_BGR2GRAY);
             cv::resize(gray,gray,cv::Size(CALIB_SAMPLE_PX,CALIB_SAMPLE_PX),0,0,cv::INTER_AREA);
             gray.convertTo(dm,CV_32F);
             ++collect_frames;
@@ -719,12 +802,26 @@ void ai_thread(std::string model_path, int target_cls,
                 fflush(stdout);
             }
             if (done==1) {
+                double proc_p50=0.0;
+                if (!normal_proc_ring.empty()) {
+                    std::vector<double> sorted(normal_proc_ring.begin(),normal_proc_ring.end());
+                    std::sort(sorted.begin(),sorted.end());
+                    proc_p50=sorted[sorted.size()/2];
+                }
+                const double operating_ms=std::round((double(cr.l_est)+proc_p50)*10.0)/10.0;
+                const double safe_delay_ms=std::clamp(
+                    std::max(20.0,std::round((double(cr.l_est)+proc_p50+4.0)*10.0)/10.0),20.0,120.0);
                 if (!persist_path.empty()) {
                     // 回写 VAR 名由输出模式在 main 里选好 (三套输出各一格延迟)
                     if (cal_writeback(cal_var,cr,persist_path))
                         std::cout<<"[标定] 已回写 "<<persist_path<<" ("<<cal_var<<")\n";
                     else std::cerr<<"[标定] 回写失败\n"; }
-                l_est=cr.l_est;      // 只标延迟: 唯一进运行态的标定量
+                l_est=float(safe_delay_ms);
+                { std::lock_guard<std::mutex> lock(g_target.mtx); g_target.l_est_ms=l_est; }
+                const bool written=write_calib_profile(cr,proc_p50);
+                printf("[CALIB_APPLIED] {\"pid\":%d,\"channel_ms\":%.1f,\"proc_ms\":%.2f,\"operating_ms\":%.1f,\"delay_ms\":%.1f,\"written\":%s}\n",
+                       (int)getpid(),(double)cr.l_est,proc_p50,operating_ms,safe_delay_ms,written?"true":"false");
+                fflush(stdout);
             } else std::cout<<"[标定] 失败, 未回写 (无编造的值)\n";
             g_calib_done=done;
         }
@@ -744,7 +841,9 @@ void ai_thread(std::string model_path, int target_cls,
 
             if (!mode.empty()) {
                 saved_image=make_filepath(out_dir+"/"+mode);
-                enqueue_save(saved_image, full_frames?frame:cap_img);
+                cv::Mat save_mat=full_frames?frame:cap_img;
+                if (frame_nv12) { cv::Mat bgr_tmp; cv::cvtColor(frame,bgr_tmp,cv::COLOR_YUV2BGR_NV12); save_mat=bgr_tmp; }
+                enqueue_save(saved_image, save_mat);
                 last_save=now; next_auto=now+roll_auto();
                 if (mode=="fire") ++n_fire;
                 else if (mode=="det") ++n_det;
@@ -792,22 +891,24 @@ void ai_thread(std::string model_path, int target_cls,
             telemetry<<"]}\n";
         }
         if (preview) {
+            cv::Mat preview_img=frame;
+            if (frame_nv12) { cv::Mat bgr_tmp; cv::cvtColor(frame,bgr_tmp,cv::COLOR_YUV2BGR_NV12); preview_img=bgr_tmp; }
             for (auto& d:filtered) {
                 cv::Rect box((int)(d.cx-d.w*.5f+crop_x),(int)(d.cy-d.h*.5f+crop_y),(int)d.w,(int)d.h);
                 box&=cv::Rect(0,0,cam_w,cam_h);
-                cv::rectangle(frame,box,cv::Scalar(0,255,0),2);
+                cv::rectangle(preview_img,box,cv::Scalar(0,255,0),2);
                 float ty=aim_point_y(d,offset(d.class_id,y_off_pct),pixel_shift(d.class_id)/source_per_wire,min_height(d.class_id)/source_per_wire)+crop_y;
-                cv::drawMarker(frame,cv::Point((int)(d.cx+crop_x),(int)ty),
+                cv::drawMarker(preview_img,cv::Point((int)(d.cx+crop_x),(int)ty),
                                cv::Scalar(0,0,255),cv::MARKER_CROSS,10,2);
             }
             if (collecting_enabled) {
                 char st[128];
                 snprintf(st,sizeof(st),"fire:%ld det:%ld auto:%ld drop:%ld%s",
                          n_fire,n_det,n_auto,g_dropped.load(),g_left_down.load()?" [FIRE]":"");
-                cv::putText(frame,st,cv::Point(10,30),cv::FONT_HERSHEY_SIMPLEX,0.6,
+                cv::putText(preview_img,st,cv::Point(10,30),cv::FONT_HERSHEY_SIMPLEX,0.6,
                             g_left_down.load()?cv::Scalar(0,0,255):cv::Scalar(0,255,0),2);
             }
-            cv::imshow("Aimbot",frame);
+            cv::imshow("Aimbot",preview_img);
             if (cv::waitKey(1)==27) { global_running=false; break; }
         }
         if (options.max_frames>0&&total_frames>=options.max_frames) { global_running=false; break; }
@@ -820,7 +921,9 @@ void ai_thread(std::string model_path, int target_cls,
     if (preview) cv::destroyAllWindows();
     CHECK_CUDA(cudaStreamDestroy(stream));
     CHECK_CUDA(cudaFreeHost(h_out));
-    CHECK_CUDA(cudaFree(d_in)); CHECK_CUDA(cudaFree(d_out)); CHECK_CUDA(cudaFree(d_bgr));
+    CHECK_CUDA(cudaFree(d_in)); CHECK_CUDA(cudaFree(d_out));
+    if (mapped_bgr) { CHECK_CUDA(cudaFreeHost(h_bgr)); } else { CHECK_CUDA(cudaFree(d_bgr)); }
+    if (d_reticle_bgr) CHECK_CUDA(cudaFree(d_reticle_bgr));
     if (d_model_bgr!=d_bgr) CHECK_CUDA(cudaFree(d_model_bgr));
     if (collecting_enabled)
         std::cout<<"采集统计: fire="<<n_fire<<" det="<<n_det<<" auto="<<n_auto

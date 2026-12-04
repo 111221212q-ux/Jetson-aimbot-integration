@@ -1,16 +1,16 @@
 # 三角洲 YOLO26 运行配置
 
-模型为用户提供压缩包中的 `6AY_v26m_1020_640x640.onnx`，ONNX SHA256
-`e634ff2f0c19e2bb4f7c29ae666e0e98da97d3e4c6968915c0984a1f38636fe4`。
+模型为用户提供的 `6AY_v26m_1113_640x640.onnx`，ONNX SHA256
+`e6d6ae2aec448d4f35c59d619c51892cdcbb994373e09d369fdba5a17cbb7e8f`。
 Nano 本机 TensorRT 10.3 FP16 引擎 SHA256
-`17b3c74c5876b576cc744ce100b84d019e17ab8455cdf00622867e5c00e5cd1d`，
-运行文件为 `engine/delta-force-yolo26-640-17b3c74c5876b576.engine`。
+`e94ad32b902edd0a7b8aba1b848c6104161aa31ef062c2e0ab6639fbab9e5ffd`，
+运行文件为 `engine/delta-force-yolo26-640-ay1113-e94ad32b902edd0a.engine`。
 
 ## 输入与输出
 
 采集 1920×1080 MJPG 50 FPS，中心原像素 640×640，辅助半径 300 源像素。
 输出格式必须显式选择 `end2end`：`[1,300,6]`，每行是 xyxy、置信度、类别编号。
-类别顺序为 body、head、teammate、ai、tool、down、fyb、laotai。
+类别顺序为 body、head、teammate、ai、tool、down、fyb、gouzi、yehuodun。
 后两项的训练定义未核实。输出不重复执行 NMS。非法类别、非有限数值、越界置信度、
 反向或零面积矩形被丢弃。类别数由经过哈希校验的 profile 提供，不能从六个字段推断。
 其他游戏继续使用显式 `raw` 输出格式。
@@ -18,7 +18,7 @@ Nano 本机 TensorRT 10.3 FP16 引擎 SHA256
 ## 开镜与不开镜
 
 用户确认游戏使用右键按住开镜。目标顺序为 head、body、ai，其中 ai 为 `ads_only:true`。
-不开镜只使用 head/body；按住右键时增加 ai。teammate、tool、down、fyb、laotai 均不作为目标。
+不开镜只使用 head/body；按住右键时增加 ai。teammate、tool、down、fyb、gouzi、yehuodun 均不作为目标。
 这是模型类别的选择规则，不能保证模型自身不会把队友或 AI 错分为 head/body。
 左键、右键、中键任一保持原有触发功能；不开镜时仍需要左键或中键触发。
 

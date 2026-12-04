@@ -454,10 +454,15 @@ int main() {
         {std::lock_guard<std::mutex> lock(g_target.mtx);g_target.fire.enemy=true;}
         g_aim_enabled=true;
         CHECK(tick(0)==0&&!g_hip_continuous.load(),"Starts with the latch off");
+        CHECK(g_hip_track_status.load()==HipTrackStatus::Off,"Overlay reports the latch off");
         CHECK(tick(MIDDLE_KEY)>0&&g_hip_continuous.load(),"Middle press enables hip tracking");
+        CHECK(g_hip_track_status.load()==HipTrackStatus::Tracking,"Overlay reports an eligible target");
         CHECK(tick(MIDDLE_KEY)>0&&tick(0)>0,"Holding and releasing leave the latch on");
+        tick(RIGHT_KEY);
+        CHECK(g_hip_track_status.load()==HipTrackStatus::Paused,"Overlay pauses during ADS");
         {std::lock_guard<std::mutex> lock(g_target.mtx);g_target.fire.enemy=false;}
         CHECK(tick(0)==0,"A non-enemy cannot receive continuous correction");
+        CHECK(g_hip_track_status.load()==HipTrackStatus::Waiting,"Overlay waits without an eligible target");
         {std::lock_guard<std::mutex> lock(g_target.mtx);g_target.fire.enemy=true;g_target.source={1,1};}
         CHECK(tick(0)==0,"An expired frame cannot receive continuous correction");
         arm_target(100,0);
@@ -467,6 +472,7 @@ int main() {
         tick(MIDDLE_KEY);
         g_aim_enabled=false;
         CHECK(tick(MIDDLE_KEY)==0&&!g_hip_continuous.load(),"Passthrough clears the latch");
+        CHECK(g_hip_track_status.load()==HipTrackStatus::Disabled,"Overlay reports passthrough");
         g_aim_enabled=true;
         CHECK(tick(MIDDLE_KEY)==0,"Re-enabling while held does not rearm");
         reset_tick();g_aim_mode=2;

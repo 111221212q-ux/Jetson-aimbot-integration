@@ -1,5 +1,6 @@
 """JSON profile console; the running USB gadget is never reconfigured."""
 from copy import deepcopy
+import hashlib
 import json
 import os
 import re
@@ -20,10 +21,10 @@ import nano_fan
 GAMES={'delta-force':('三角洲行动','DELTA FORCE'), 'cs2':('反恐精英 2','COUNTER-STRIKE 2'),
        'apex':('APEX 英雄','APEX LEGENDS'),'valorant':('无畏契约','VALORANT')}
 UNIT='jetson-aimbot-passthrough.service'
-VARIANTS={'delta-force':['delta-force-640','delta-force-1024','delta-force-yolo26-640','delta-force-yolo26-416'],
-          'cs2':['cs2-yolo26m-416','cs2-yolo26s-416','cs2-yolo26s-640','cs2-go-hh-yolo11s-640','cs2-legacy640'],
-          'apex':['apex-yolo11s-640','apex-yolo26m-416','apex-legacy640'],
-          'valorant':['valorant-yolo26s-640','valorant-yolo26s-416','valorant-legacy640']}
+VARIANTS={'delta-force':['delta-force-yolo26-416','delta-force-yolo26-640','delta-force-yolo26-416-fp16','delta-force-yolo26-640-fp16','delta-force-640','delta-force-1024'],
+          'cs2':['cs2-yolo26s-640','cs2-yolo26s-416','cs2-yolo26s-640-fp16','cs2-yolo26s-416-fp16','cs2-yolo26m-416','cs2-go-hh-yolo11s-640','cs2-legacy640'],
+          'apex':['apex-yolo26m-416','apex-yolo26m-640','apex-yolo26m-416-fp16','apex-yolo26m-640-fp16','apex-yolo11s-640','apex-legacy640'],
+          'valorant':['valorant-yolo26s-640','valorant-yolo26s-416','valorant-yolo26s-640-fp16','valorant-yolo26s-416-fp16','valorant-legacy640']}
 
 
 class Console:
@@ -33,6 +34,7 @@ class Console:
         self.cpu_previous=None
         self.last_status=(0,{})
         self.gpu_sample={}
+        self._client_cache=None
     def start_telemetry(self):
         if Path('/proc/stat').exists() and shutil.which('tegrastats'):
             threading.Thread(target=self.gpu_worker,daemon=True).start()
@@ -69,25 +71,43 @@ class Console:
                 return argv[argv.index(name)+1] if name in argv else default
             engine=arg('-m')
             pc_geometry=None
+            pc_desktop=None
+            pc_game_code=None
             if arg('--capture-source')=='pc':
                 wire=int(arg('--capture-size','640x640').split('x')[0])
                 crop=int(arg('--pc-crop-size',str(wire)))
                 pc_geometry=[wire,crop]
+                desktop_raw=arg('--pc-desktop','2560x1440').split('x')
+                if len(desktop_raw)==2:
+                    pc_desktop=[int(desktop_raw[0]),int(desktop_raw[1])]
+                # The sender follows this code so it never needs a game name.
+                try:pc_game_code=int(arg('--pc-game-code','0')) or None
+                except ValueError:pc_game_code=None
             game=None
             for key in GAMES:
                 try:
                     if Path(engine)==(self.root/self.profile(key)['engine']).resolve():game=key;break
                 except (OSError,ValueError,TypeError):pass
+            usb_speed=None
+            try:
+                for udc in Path('/sys/class/udc').glob('*/current_speed'):
+                    val=udc.read_text().strip()
+                    if val:usb_speed=val;break
+            except OSError:pass
             return {'running':fields.get('ActiveState')=='active','pid':pid,'game':game,
                     'assistance':arg('-a','n')=='y','restarts':int(fields.get('NRestarts',0)),
-                    'pc_geometry':pc_geometry}
+                    'pc_geometry':pc_geometry,'pc_desktop':pc_desktop,'pc_game_code':pc_game_code,
+                    'usb_speed':usb_speed}
         except (OSError,ValueError,subprocess.SubprocessError):
-            return {'running':False,'pid':0,'game':None,'assistance':False,'restarts':0}
+            return {'running':False,'pid':0,'game':None,'assistance':False,'restarts':0,
+                    'pc_game_code':None}
 
     def logs(self):
         # Retain about three minutes at the maximum 1Hz fire-status rate so
         # the once-per-minute FPS report remains available between polls.
-        try:return self.command(['journalctl','-u',UNIT,'-n','180','--no-pager','-o','cat']).splitlines()
+        # Scope to current boot (-b) so unsynced RTC entries from older boots
+        # never shadow live telemetry.
+        try:return self.command(['journalctl','-b','-u',UNIT,'-n','180','--no-pager','-o','cat']).splitlines()
         except (OSError,ValueError,subprocess.SubprocessError):return []
 
     def telemetry(self):
@@ -112,6 +132,28 @@ class Console:
         result.update(self.gpu_sample)
         return result
 
+    def pc_client_path(self):
+        return self.root/'build'/'pc-portable'/'display-link.zip'
+
+    def pc_client_info(self):
+        path=self.pc_client_path()
+        try:
+            stat=path.stat()
+            if not path.is_file() or stat.st_size<=0:
+                raise OSError('missing')
+        except OSError:
+            self._client_cache=None
+            return {'ready':False,'filename':path.name,'url':'/download/display-link.zip','size_bytes':0,'sha256':''}
+        key=(stat.st_mtime_ns,stat.st_size)
+        if not self._client_cache or self._client_cache[0]!=key:
+            digest=hashlib.sha256()
+            with path.open('rb') as stream:
+                for chunk in iter(lambda:stream.read(262144),b''):
+                    digest.update(chunk)
+            self._client_cache=(key,digest.hexdigest())
+        return {'ready':True,'filename':path.name,'url':'/download/display-link.zip',
+                'size_bytes':stat.st_size,'sha256':self._client_cache[1]}
+
     def state(self):
         entries=[]
         for key,(name,subtitle) in GAMES.items():
@@ -133,9 +175,17 @@ class Console:
         fps_lines=log[starts[-1]+1:] if starts else log
         fps=[int(value) for line in fps_lines for value in re.findall(r'\[AI FPS\] (\d+)',line)]
         identity=Path('/sys/kernel/config/usb_gadget/l4t')
-        changed=False
-        try:changed=(identity/'idVendor').read_text().strip()=='0x1532' and (identity/'idProduct').read_text().strip()=='0x0099'
+        current={}
+        try:current={'idVendor':(identity/'idVendor').read_text().strip(),
+                     'idProduct':(identity/'idProduct').read_text().strip()}
         except OSError:pass
+        backup=self.root/'build/usb-identity/original.json'
+        changed=False
+        if current and backup.is_file():
+            try:
+                original=json.loads(backup.read_text())
+                changed=any(current.get(field)!=original.get(field) for field in ('idVendor','idProduct'))
+            except (OSError,ValueError):pass
         service=self.service();fire_status=None;pipeline=None
         for line in reversed(log):
             if '[PIPELINE] ' not in line:continue
@@ -160,9 +210,11 @@ class Console:
                 'recoil_baselines':recoil.recoil_library.metadata(),
                 'apex_recoil_baselines':recoil.recoil_library.metadata('apex'),
                 'pipeline':pipeline,'telemetry':self.telemetry(),'fan':nano_fan.fan_state(self.command),
+                'pc_client':self.pc_client_info(),
                 'fps':fps[-1] if fps else None,'logs':log,
-                'mouse':{'name':'Razer Basilisk V3','synapse':False,'identity_changed':changed,
-                         'detail':('USB 名称 Razer Basilisk V3 · VID/PID 1532:0099。雷蛇功能协议尚未转发，部分雷蛇驱动接口会报错，暂不代表雷云可用。' if changed else '当前为通用鼠标透传，雷云功能协议尚未转发。')}}
+                'mouse':{'id':(f"{current['idVendor']}:{current['idProduct']}" if current else None),
+                         'identity_changed':changed,
+                         'detail':(f"USB 设备身份 {current['idVendor']}:{current['idProduct']}。鼠标是复合设备上的 HID 接口，报告格式与接入的物理鼠标一致。" if current else '未读到 USB 设备身份。')}}
 
     def save(self,game,changes):
         p=deepcopy(self.profile(game))
@@ -204,6 +256,12 @@ class Console:
         elif changes.get('capture',{}).get('source')=='camera':
             pc=p['capture'].get('pc',{})
             if pc.get('crop_size')==1280 and 'crop_size' not in changes['capture'].get('pc',{}):pc['crop_size']=640
+        if p['capture'].get('source')=='pc':
+            pc=p['capture'].get('pc',{})
+            requested_pc=changes.get('capture',{}).get('pc',{})
+            dw,dh=pc.get('desktop_width',2560),pc.get('desktop_height',1440)
+            if isinstance(dw,int) and isinstance(dh,int) and min(dw,dh)<pc.get('crop_size',640) and 'crop_size' not in requested_pc:
+                pc['crop_size']=pc.get('input_size',640)
         if switching:
             if game=='apex':
                 aliases={'enemy':'body','body':'enemy'}
@@ -221,7 +279,7 @@ class Console:
         models.validate_profile(p,game)
         if len(p['targets'])>len(p['labels']):raise ValueError('目标类别不合法')
         for target in p['targets']:
-            if set(target)-{'label','y_percent','y_pixels','y_pixels_min_height','min_height_px','ads_only'}:raise ValueError('目标字段不合法')
+            if set(target)-{'label','y_percent','y_pixels','y_pixels_min_height','ads_only'}:raise ValueError('目标字段不合法')
         owner=self.path(game).parent.stat()
         for path,value in ((self.path(game).with_suffix('.json.bak'),self.profile(game)),(self.path(game),p)):
             models.atomic_json(path,value)

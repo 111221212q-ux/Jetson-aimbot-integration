@@ -19,23 +19,43 @@ receiver. An output/display change recreates DXGI resources and rechecks geometr
 
 ## Running and switching
 
-On Windows, create the isolated environment and install its dependencies:
+### Portable zero-dependency client (recommended on a new PC)
+
+On a Windows PC without Python, Git, or a C++ compiler, download `display-link.zip` directly from the Nano USB console (`http://192.168.55.1:8765/download/display-link.zip`). The archive bundles a relocatable Python 3.10 runtime (with Tk for the status panel), `numpy`, `zstandard`, `isal`, the prebuilt SSSE3 `pc_filter.dll` (handling both planar prediction and BGRA/RGBA→BGR packing without OpenCV), the capture/status scripts, and double-click `.bat` launchers:
+
+- `1-临时启动.bat` (`scripts/pc_client.ps1 -Action Run`): runs the capture sender and status panel in the foreground without registering scheduled tasks.
+- `2-安装开机自启.bat` (`scripts/pc_client.ps1 -Action Install`): registers and starts `DisplayStream` and `DisplayStatus` as per-user logon tasks.
+- `3-连接诊断.bat` (`scripts/pc_client.ps1 -Action Doctor`): runs `scripts/pc_doctor.py` to check USB link reachability, display resolution match, DLL status, and background task state.
+- `5-卸载开机自启.bat` (`scripts/pc_client.ps1 -Action Uninstall`): removes both scheduled tasks.
+
+To rebuild the portable archive on a Windows development machine:
+
+```powershell
+python scripts/build_pc_portable.py
+```
+
+The sender follows the Nano console's published slot code, geometry, and configured desktop resolution (`1920×1080`, `2560×1440`, or `3840×2160`) automatically, and `--monitor auto` selects the attached unrotated output matching the configured desktop resolution.
+
+### Repository source setup
+
+On Windows from a cloned repository, create the isolated environment (or let `scripts/pc_client.ps1 -Action Install` bootstrap it automatically):
 
 ```powershell
 python -m venv build/tools/pc-capture-venv
 build/tools/pc-capture-venv/Scripts/python.exe -m pip install -r scripts/requirements-pc.txt
-scripts/pc_sender.ps1 -Action Install
+scripts/pc_client.ps1 -Action Install
 ```
 
-The per-user hidden task `Jetson-Native640-Sender` starts at logon, uses
+The per-user logon task `DisplayStream` starts at logon, uses
 `pythonw.exe`, ignores duplicate starts and restarts after failures. It follows the
-Nano console's running game and saved input source. It does not capture while the
+Nano console's published slot code, desktop resolution, and saved input source; the
+program itself holds no game or executable name. It does not capture while the
 console selects the capture card. A game must occupy the foreground to send.
-`-Action Start|Stop|Status|Uninstall` manages this task. Status and bounded recent
+`scripts/pc_client.ps1 -Action Run|Install|Start|Stop|Status|Doctor|Uninstall` manages both the sender and status panel (`scripts/pc_sender.ps1` remains available for sender-only management). Status and bounded recent
 frame metrics are stored at `build/pc-input/sender-status.json`.
 
-`Install` builds an optional native predictor DLL when `g++.exe` is available.
-The NumPy fallback produces exactly the same bytes. No global Python, display,
+`Install` builds the native SSSE3 `pc_filter.dll` (planar predictor + `bgra_to_bgr` packing) when `g++.exe` and source files are available.
+The NumPy/OpenCV fallback produces byte-identical frames. No global Python, display,
 mouse mapping, USB identity, firewall or clock-governor settings are changed.
 The x86 native predictor dispatches SSSE3 at runtime; CRC32 optionally uses ISA-L
 with a zlib fallback. The sender requests ordinary Normal process priority and

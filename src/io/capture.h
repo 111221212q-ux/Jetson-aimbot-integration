@@ -53,10 +53,12 @@ struct CaptureOptions {
     bool fast_association=false;
     int support_head_class=-1,support_body_class=-1;
     TrackingLeadConfig tracking_lead;
+    std::string calib_profile;
 };
 
 // Nonzero on capture/model failure; EOF and a completed bounded run are successful.
 inline std::atomic<bool> capture_failed{false};
+inline std::atomic<int64_t> pc_capture_valid_until_us{0};
 
 void ai_thread(std::string model_path, int target_cls,
                std::string cam_dev, int cam_fps, bool preview,

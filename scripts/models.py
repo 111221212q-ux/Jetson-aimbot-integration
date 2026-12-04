@@ -315,6 +315,7 @@ def launch_command(p, args):
         command+=['--recoil-data',recoil_data]
     secondary_fire=False
     if args.mode=='hidg' and (delta_profile or apex_profile) and p.get('recoil'):
+        if delta_profile:command+=['--recoil-hip-fire']
         settings=p['recoil'];slots=settings.get('slots',{});weapons=settings['weapons']
         secondary=slots.get('2') if delta_profile else None
         ids=(settings['active_weapon'],slots.get('1') if secondary else None,secondary)
@@ -437,6 +438,11 @@ def launch_command(p, args):
             command += ["--hip-"+flag,str(control["hip_"+key])]
     if args.telemetry:
         command += ["--telemetry",str(Path(args.telemetry).resolve())]
+    if args.mode=="hidg" and profile_name:
+        try:
+            prof_file=profile_path(profile_name)
+            if prof_file.is_file():command += ["--calib-profile",str(prof_file)]
+        except ValueError:pass
     if args.collect:
         command += ["-o",str(Path(args.collect).resolve()),"-e","auto","-A",str(1/args.sample_hz),
                     "-C",str(round(1000/args.sample_hz)),"-q","95"]
