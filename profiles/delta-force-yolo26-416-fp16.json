@@ -1,0 +1,135 @@
+{
+  "schema": 1,
+  "name": "三角洲 YOLO26m 416 FP16 (原版)",
+  "engine": "engine/delta-force-yolo26-416-ay1113-e1e6039ab89eabff.engine",
+  "labels": [
+    "body",
+    "head",
+    "teammate",
+    "ai",
+    "tool",
+    "down",
+    "fyb",
+    "gouzi",
+    "yehuodun"
+  ],
+  "targets": [
+    {
+      "label": "body",
+      "y_percent": 65,
+      "y_pixels": 0,
+      "y_pixels_min_height": 0
+    },
+    {
+      "label": "head",
+      "y_percent": 40
+    }
+  ],
+  "preprocess": "crop",
+  "confidence": 0.4,
+  "fov": 640,
+  "delay_ms": 55.3,
+  "speed": [
+    194,
+    191
+  ],
+  "ads_speed": [
+    194,
+    191
+  ],
+  "capture": {
+    "device": "/dev/video0",
+    "format": "MJPG",
+    "fps": 50,
+    "width": 1920,
+    "height": 1080,
+    "mjpeg_roi": true,
+    "source": "pc",
+    "pc": {
+      "port": 18804,
+      "desktop_width": 2560,
+      "desktop_height": 1440,
+      "max_frame_age_ms": 60,
+      "nominal_fps": 120,
+      "cuda_graph": true,
+      "game": "delta-force",
+      "input_size": 416,
+      "crop_size": 932
+    }
+  },
+  "contract": {
+    "sha256": "e1e6039ab89eabff52374d863b20ee763e95d2a3fda280f3528c7136ba6eb117",
+    "tensorrt": "10.3.0",
+    "input": {
+      "name": "images",
+      "shape": [
+        1,
+        3,
+        416,
+        416
+      ],
+      "dtype": "DataType.FLOAT"
+    },
+    "output": {
+      "name": "output0",
+      "shape": [
+        1,
+        300,
+        6
+      ],
+      "dtype": "DataType.FLOAT"
+    },
+    "output_format": "end2end"
+  },
+  "aim_key": "any",
+  "control": {
+    "response_scale": 0.9,
+    "integral_cap_scale": 0.1,
+    "feedforward_scale": 1,
+    "hip_response_scale": 1,
+    "hip_integral_cap_scale": 0.125,
+    "hip_feedforward_scale": 1
+  },
+  "calibration": {
+    "scene": "ADS, native PC640 foreground capture, unchanged magnification",
+    "channel_delay_ms": 42.3,
+    "processing_ms_estimate": 13.027550000000002,
+    "operating_delay_ms_estimate": 55.3,
+    "source_px_per_count": [
+      0.5163333333333333,
+      0.5245
+    ],
+    "verification": "Accepted physical tail measurement; inference paused during calibration. Operating delay adds median normal processing-window P50; not a simultaneous full-loop physical measurement.",
+    "channel_mad_ms": 5.3,
+    "channel_readings": 8,
+    "processing_windows": 20,
+    "source": "pc",
+    "desktop": [
+      2560,
+      1440
+    ],
+    "input": [
+      640,
+      640
+    ],
+    "coordinate_scale": 1.3333333333333333
+  },
+  "output_format": "end2end",
+  "model_source": {
+    "description": "AY 1113 YOLO26m 416 · 932→416 · TensorRT FP16 Opt5",
+    "onnx_sha256": "400dc8a428074b7cfa8eeaf95e41190a496f72b9f2defd7f3be582083e2dd8c4",
+    "onnx_filename": "6AY_v26m_1113_416x416.onnx",
+    "provenance": "User-supplied ONNX export"
+  },
+  "tracking": {
+    "fast_association": true
+  },
+  "auto_fire": {
+    "enabled": true,
+    "observe_only": false,
+    "allow_ai": true,
+    "min_confidence": 0.7,
+    "inset": 0.05,
+    "confirm_frames": 2
+  }
+}

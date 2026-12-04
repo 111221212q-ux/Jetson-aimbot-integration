@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "name": "CS2 · YOLO26s · 640",
-  "engine": "engine/cs2-yolo26s-640-402f839e29ce6d24.engine",
+  "name": "CS2 YOLO26s 640 Opt3 (无损提速)",
+  "engine": "engine/cs2-yolo26s-640-opt3-b4f28b5203d243be.engine",
   "labels": [
     "ct_head",
     "ct_body",
@@ -50,7 +50,7 @@
     }
   },
   "contract": {
-    "sha256": "402f839e29ce6d24c8ce332bd229356ebd61fd4ce548965f8d6cc797cbc87db8",
+    "sha256": "b4f28b5203d243be2484b331aac76a37b9f31ca1da187aaffdf0fa4f498f79bb",
     "tensorrt": "10.3.0",
     "input": {
       "name": "images",
@@ -84,6 +84,7 @@
       "1": "ct_body",
       "2": "t_head",
       "3": "t_body"
-    }
+    },
+    "optimization": "Lossless FP16 Opt3 (INT8 gated out due to CT/T head drop): 10.65ms -> 5.79ms (172.3 QPS), 100% recall, 0 FA, IoU=1.0"
   }
 }

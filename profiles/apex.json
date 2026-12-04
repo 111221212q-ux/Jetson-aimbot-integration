@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "name": "APEX · YOLO26m · 416",
-  "engine": "engine/apex-yolo26m-416-f67be83155e0a5e7.engine",
+  "name": "APEX · YOLO26m · 416 · INT8 Fused Opt3",
+  "engine": "engine/apex-yolo26m-416-int8-ed3b60c8d3868d5e.engine",
   "labels": [
     "body",
     "teammate",
@@ -12,14 +12,14 @@
     {
       "label": "body",
       "y_percent": 70,
-      "y_pixels": 8,
-      "y_pixels_min_height": 50
+      "y_pixels": 0,
+      "y_pixels_min_height": 0
     }
   ],
   "preprocess": "crop",
   "confidence": 0.5,
   "fov": 1000,
-  "delay_ms": 31.7,
+  "delay_ms": 20.0,
   "speed": [
     190,
     200
@@ -39,7 +39,7 @@
     "pc": {
       "game": "apex",
       "input_size": 416,
-      "crop_size": 932,
+      "crop_size": 416,
       "port": 18804,
       "desktop_width": 2560,
       "desktop_height": 1440,
@@ -49,7 +49,7 @@
     }
   },
   "contract": {
-    "sha256": "f67be83155e0a5e703bfc1fe952328b55932e4de0488c60693dd3c3cbf36a9f8",
+    "sha256": "ed3b60c8d3868d5ef2a73319cc47e02100fcdc3dfac4d740792520acf6f4f1fa",
     "tensorrt": "10.3.0",
     "input": {
       "name": "images",
@@ -74,10 +74,12 @@
   },
   "aim_key": "both",
   "control": {
-    "response_scale": 0.7,
-    "integral_cap_scale": 0.3,
-    "feedforward_scale": 0.25,
-    "hip_integral_cap_scale": 0.2
+    "response_scale": 1,
+    "integral_cap_scale": 0.15,
+    "feedforward_scale": 1,
+    "hip_integral_cap_scale": 0.15,
+    "hip_response_scale": 1,
+    "hip_feedforward_scale": 1
   },
   "model_source": {
     "description": "APEX · YOLO26m · 416 · 敌人/队友/倒地/fake；默认仅选择敌人",
@@ -90,7 +92,14 @@
       "3": "fake"
     },
     "original_names": "{0: 'di', 1: 'wo', 2: 'daodi', 3: 'fake'}",
-    "verification": "Nano FP16 conversion/contract and numerical fixture checks; no labeled gameplay accuracy evaluation."
+    "verification": "Nano FP16 conversion/contract and numerical fixture checks; no labeled gameplay accuracy evaluation.",
+    "tensorrt_build": {
+      "precision": "INT8+FP16(head)",
+      "quantization": "QDQ-fused-split-concat-maxabs-58frames",
+      "builder_optimization_level": 3,
+      "avg_timing": 2,
+      "workspace_mib": 1024
+    }
   },
   "output_format": "end2end",
   "tracking": {
@@ -109,23 +118,60 @@
     "hip_enabled": false
   },
   "calibration": {
-    "scene": "APEX 靶场 · PC 932→416 · 按住右键开镜",
-    "engine": "engine/apex-yolo26m-416-f67be83155e0a5e7.engine",
+    "scene": "APEX · PC 416→416 RAW-direct · INT8 Fused Opt3",
+    "engine": "engine/apex-yolo26m-416-int8-ed3b60c8d3868d5e.engine",
     "source": "pc",
     "input": [
       416,
       416
     ],
-    "native_roi_size": 932,
+    "native_roi_size": 416,
     "coordinate_scale": 1.3333333333333333,
+    "channel_delay_ms": 9.4,
+    "channel_mad_ms": 0.9,
+    "channel_readings": 8,
+    "stop_edge_median_ms": 11.0,
+    "stop_edge_mad_ms": 0.5,
+    "start_edge_median_ms": 12.6,
+    "start_edge_mad_ms": 2.1,
+    "per_axis_tail_median_ms": {
+      "X": 10.0,
+      "Y": 9.0
+    },
+    "sample_interval_ms": 6.2,
+    "processing_ms_estimate": 4.9405,
+    "processing_windows": 20,
+    "operating_delay_ms_estimate": 14.3,
+    "delay_ms": 20.0,
+    "ads_speed": [
+      208,
+      202
+    ],
+    "speed": [
+      190,
+      200
+    ],
+    "saved_sensitivity": {
+      "ads_source_px_per_count": [
+        0.641,
+        0.6605000000000001
+      ],
+      "ads_controller_px_per_count": [
+        0.48075,
+        0.49537500000000007
+      ],
+      "hip_source_px_per_count": [
+        0.7023333333333333,
+        0.668
+      ],
+      "hip_controller_px_per_count": [
+        0.5267499999999999,
+        0.5010000000000001
+      ]
+    },
+    "measurement": "Channel measured while inference is paused (8/8 segments, tail median 9.4 ms, start-edge median 12.6 ms). Median normal processing_ms_p50 is 4.9405 ms (20 windows) -> nominal operating estimate 14.3 ms; profile uses 20.0 ms (design band lower bound) to cover start-edge + P95 jitter margin on the safe side of Smith compensation.",
+    "jitter_margin_ms": 5.7,
     "ads": {
-      "channel_delay_ms": 20.7,
-      "channel_mad_ms": 3.6,
-      "channel_readings": 8,
-      "sample_interval_ms": 7.01,
-      "processing_ms_estimate": 10.9636,
-      "processing_windows": 9,
-      "operating_delay_ms_estimate": 31.7,
       "source_px_per_count": [
         0.641,
         0.6605000000000001
@@ -137,24 +183,9 @@
       "speed": [
         208,
         202
-      ],
-      "inlier_segments": {
-        "X": 4,
-        "Y": 3
-      },
-      "per_axis_segments": {
-        "X": 4,
-        "Y": 4
-      }
+      ]
     },
     "hip": {
-      "channel_delay_ms": 18.5,
-      "channel_mad_ms": 1.8,
-      "channel_readings": 8,
-      "sample_interval_ms": 6.84,
-      "processing_ms_estimate": 10.967,
-      "processing_windows": 4,
-      "operating_delay_ms_estimate": 29.5,
       "source_px_per_count": [
         0.7023333333333333,
         0.668
@@ -166,31 +197,13 @@
       "speed": [
         190,
         200
-      ],
-      "inlier_segments": {
-        "X": 4,
-        "Y": 4
-      },
-      "per_axis_segments": {
-        "X": 4,
-        "Y": 4
-      }
-    },
-    "ads_speed": [
-      208,
-      202
-    ],
-    "speed": [
-      190,
-      200
-    ],
-    "delay_ms": 31.7,
-    "measurement": "Channel measured while inference is paused. Operating estimate adds normal processing P50. The shared delay uses the larger of the two estimates."
+      ]
+    }
   },
   "recoil": {
     "enabled": false,
     "observe_only": false,
-    "active_weapon": "apex-nemesis-burst-ar",
+    "active_weapon": "apex-flatline",
     "weapons": {
       "apex-r-301": {
         "name": "R-301 卡宾枪",
@@ -235,8 +248,8 @@
         "base_horizontal_px": 10,
         "px_per_count_x": 0.641,
         "px_per_count_y": 0.6605000000000001,
-        "gain_x": 1,
-        "gain_y": 1,
+        "gain_x": 0.7,
+        "gain_y": 0.6,
         "vertical_curve": [],
         "horizontal_curve": [],
         "tests": [],

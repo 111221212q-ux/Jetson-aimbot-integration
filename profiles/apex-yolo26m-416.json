@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "name": "APEX · YOLO26m · 416",
-  "engine": "engine/apex-yolo26m-416-f67be83155e0a5e7.engine",
+  "name": "APEX · YOLO26m · 416 · INT8 Fused Opt3",
+  "engine": "engine/apex-yolo26m-416-int8-ed3b60c8d3868d5e.engine",
   "labels": [
     "body",
     "teammate",
@@ -47,7 +47,7 @@
     }
   },
   "contract": {
-    "sha256": "f67be83155e0a5e703bfc1fe952328b55932e4de0488c60693dd3c3cbf36a9f8",
+    "sha256": "ed3b60c8d3868d5ef2a73319cc47e02100fcdc3dfac4d740792520acf6f4f1fa",
     "tensorrt": "10.3.0",
     "input": {
       "name": "images",
@@ -87,7 +87,14 @@
       "3": "fake"
     },
     "original_names": "{0: 'di', 1: 'wo', 2: 'daodi', 3: 'fake'}",
-    "verification": "Nano FP16 conversion/contract and numerical fixture checks; no labeled gameplay accuracy evaluation."
+    "verification": "Nano FP16 conversion/contract and numerical fixture checks; no labeled gameplay accuracy evaluation.",
+    "tensorrt_build": {
+      "precision": "INT8+FP16(head)",
+      "quantization": "QDQ-fused-split-concat-maxabs-58frames",
+      "builder_optimization_level": 3,
+      "avg_timing": 2,
+      "workspace_mib": 1024
+    }
   },
   "output_format": "end2end"
 }

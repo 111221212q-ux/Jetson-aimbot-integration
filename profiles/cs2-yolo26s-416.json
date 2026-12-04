@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "name": "CS2 · YOLO26s · 416",
-  "engine": "engine/cs2-yolo26s-416-6efd5a1813fc9dc1.engine",
+  "name": "CS2 YOLO26s 416 Opt3 (无损提速)",
+  "engine": "engine/cs2-yolo26s-416-opt3-cf5d8eefb034480a.engine",
   "labels": [
     "ct_head",
     "ct_body",
@@ -50,7 +50,7 @@
     }
   },
   "contract": {
-    "sha256": "6efd5a1813fc9dc1bb3859393783ae7a271828d1f2a49390129b86dc69d69894",
+    "sha256": "cf5d8eefb034480a9bd4fc526dc805ece1e50881b01b7ef10903091aa8174c98",
     "tensorrt": "10.3.0",
     "input": {
       "name": "images",
@@ -86,6 +86,7 @@
       "3": "t_body"
     },
     "original_names": "{0: '警头', 1: '警头身', 2: '匪头', 3: '匪头身'}",
-    "verification": "Nano FP16 conversion/contract and numerical fixture checks; no labeled gameplay accuracy evaluation."
+    "verification": "Nano FP16 conversion/contract and numerical fixture checks; no labeled gameplay accuracy evaluation.",
+    "optimization": "Lossless FP16 Opt3 (INT8 gated out due to CT/T head drop): 6.01ms -> 3.05ms (327.0 QPS), 100% recall, 0 FA, IoU=1.0"
   }
 }

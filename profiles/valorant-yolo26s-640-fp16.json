@@ -1,0 +1,123 @@
+{
+  "schema": 1,
+  "name": "无畏契约 YOLO26s 640 FP16 (原版)",
+  "engine": "engine/valorant-yolo26s-640-bbf1d3f5ff94e9ef.engine",
+  "labels": [
+    "body",
+    "orb",
+    "recon_device",
+    "negative",
+    "flash_1",
+    "flash_2",
+    "flash_3",
+    "flash_4"
+  ],
+  "targets": [
+    {
+      "label": "body",
+      "y_percent": 80
+    }
+  ],
+  "preprocess": "crop",
+  "confidence": 0.35,
+  "fov": 300,
+  "delay_ms": 60,
+  "speed": [
+    100,
+    100
+  ],
+  "ads_speed": [
+    100,
+    100
+  ],
+  "capture": {
+    "device": "/dev/video0",
+    "format": "MJPG",
+    "fps": 50,
+    "width": 1920,
+    "height": 1080,
+    "mjpeg_roi": true,
+    "source": "pc",
+    "pc": {
+      "port": 18804,
+      "desktop_width": 2560,
+      "desktop_height": 1440,
+      "nominal_fps": 120,
+      "max_frame_age_ms": 60,
+      "cuda_graph": true,
+      "game": "valorant",
+      "input_size": 640,
+      "crop_size": 640
+    }
+  },
+  "contract": {
+    "sha256": "bbf1d3f5ff94e9ef45a77563e79365ca0d4ea90f64d309e6053b279b3a905e25",
+    "tensorrt": "10.3.0",
+    "input": {
+      "name": "images",
+      "shape": [
+        1,
+        3,
+        640,
+        640
+      ],
+      "dtype": "DataType.FLOAT"
+    },
+    "output": {
+      "name": "output0",
+      "shape": [
+        1,
+        300,
+        6
+      ],
+      "dtype": "DataType.FLOAT"
+    },
+    "output_format": "end2end"
+  },
+  "aim_key": "any",
+  "control": {
+    "response_scale": 0.7,
+    "integral_cap_scale": 0.1,
+    "feedforward_scale": 0.25,
+    "hip_response_scale": 0.7,
+    "hip_integral_cap_scale": 0.1,
+    "hip_feedforward_scale": 0.25
+  },
+  "model_source": {
+    "description": "VALORANT · YOLO26s · 640 · 仅身体，无独立头部，技能和负样本默认不选",
+    "file": "7-wa-v26s-640x.onnx",
+    "onnx_sha256": "5eda29ec6206003dfcd0683bfbf8ff7189689f0b1247df2e31476ade840e7f70",
+    "class_mapping": {
+      "0": "body",
+      "1": "orb",
+      "2": "recon_device",
+      "3": "negative",
+      "4": "flash_1",
+      "5": "flash_2",
+      "6": "flash_3",
+      "7": "flash_4"
+    },
+    "original_names": {
+      "0": "st",
+      "1": "qiu",
+      "2": "dj",
+      "3": "fyb",
+      "4": "sg1",
+      "5": "sg2",
+      "6": "sg3",
+      "7": "sg4"
+    }
+  },
+  "output_format": "end2end",
+  "auto_fire": {
+    "enabled": false,
+    "observe_only": true,
+    "allow_ai": false,
+    "min_confidence": 0.7,
+    "inset": 0.1,
+    "confirm_frames": 2
+  },
+  "tracking": {
+    "fast_association": false
+  }
+}

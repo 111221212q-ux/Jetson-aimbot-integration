@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "name": "VALORANT · YOLO26s · 416",
-  "engine": "engine/valorant-yolo26s-416-91bccb7e244345c6.engine",
+  "name": "无畏契约 YOLO26s 416 INT8 (优化)",
+  "engine": "engine/valorant-yolo26s-416-int8-db8f56dedbba9e4e.engine",
   "labels": [
     "body",
     "orb",
@@ -51,7 +51,7 @@
     }
   },
   "contract": {
-    "sha256": "91bccb7e244345c65d4b0aba53515d4bb56940a1ed3f7a5d3fb7828bbb234804",
+    "sha256": "db8f56dedbba9e4eae95409b2854b5b5a96bbfbf7df144ea8cb56b4b6887c67b",
     "tensorrt": "10.3.0",
     "input": {
       "name": "images",
@@ -106,7 +106,8 @@
       "5": "sg2",
       "6": "sg3",
       "7": "sg4"
-    }
+    },
+    "optimization": "QDQ-Fused INT8 Opt3 (head FP16): 6.01ms -> 2.86ms (349.2 QPS), 98.4% holdout recall"
   },
   "output_format": "end2end",
   "auto_fire": {

@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "name": "VALORANT · YOLO26s · 640",
-  "engine": "engine/valorant-yolo26s-640-bbf1d3f5ff94e9ef.engine",
+  "name": "无畏契约 YOLO26s 416 INT8 (优化)",
+  "engine": "engine/valorant-yolo26s-416-int8-db8f56dedbba9e4e.engine",
   "labels": [
     "body",
     "orb",
@@ -25,14 +25,14 @@
   "preprocess": "crop",
   "confidence": 0.4,
   "fov": 640,
-  "delay_ms": 33.8,
+  "delay_ms": 21.0,
   "speed": [
-    250,
-    258
+    104,
+    106
   ],
   "ads_speed": [
-    233,
-    229
+    100,
+    102
   ],
   "capture": {
     "device": "/dev/video0",
@@ -44,20 +44,26 @@
     "source": "pc",
     "pc": {
       "game": "valorant",
-      "input_size": 640,
-      "crop_size": 640
+      "input_size": 416,
+      "crop_size": 416,
+      "port": 18804,
+      "desktop_width": 2560,
+      "desktop_height": 1440,
+      "nominal_fps": 120,
+      "max_frame_age_ms": 60,
+      "cuda_graph": true
     }
   },
   "contract": {
-    "sha256": "bbf1d3f5ff94e9ef45a77563e79365ca0d4ea90f64d309e6053b279b3a905e25",
+    "sha256": "db8f56dedbba9e4eae95409b2854b5b5a96bbfbf7df144ea8cb56b4b6887c67b",
     "tensorrt": "10.3.0",
     "input": {
       "name": "images",
       "shape": [
         1,
         3,
-        640,
-        640
+        416,
+        416
       ],
       "dtype": "DataType.FLOAT"
     },
@@ -74,19 +80,19 @@
   },
   "aim_key": "any",
   "control": {
-    "response_scale": 0.6,
-    "integral_cap_scale": 0.02,
-    "feedforward_scale": 0.3,
-    "hip_response_scale": 0.6,
-    "hip_integral_cap_scale": 0.02,
-    "hip_feedforward_scale": 0.3,
+    "response_scale": 0.85,
+    "integral_cap_scale": 0.08,
+    "feedforward_scale": 0.45,
+    "hip_response_scale": 0.85,
+    "hip_integral_cap_scale": 0.08,
+    "hip_feedforward_scale": 0.45,
     "micro_enabled": false,
     "micro_strength": 20
   },
   "model_source": {
-    "description": "VALORANT · YOLO26s · 640 · 仅身体，无独立头部，技能和负样本默认不选",
-    "file": "7-wa-v26s-640x.onnx",
-    "onnx_sha256": "5eda29ec6206003dfcd0683bfbf8ff7189689f0b1247df2e31476ade840e7f70",
+    "description": "VALORANT · YOLO26s · 416 · 仅身体，无独立头部，技能和负样本默认不选",
+    "file": "7-wa-v26s-416x.onnx",
+    "onnx_sha256": "0ab254d4e9865fc3de82c75b08b60911e9ed2c2bf5c7efdd4ecd644d0bdfd516",
     "class_mapping": {
       "0": "body",
       "1": "orb",
@@ -106,7 +112,8 @@
       "5": "sg2",
       "6": "sg3",
       "7": "sg4"
-    }
+    },
+    "optimization": "QDQ-Fused INT8 Opt3 (head FP16): 6.01ms -> 2.86ms (349.2 QPS), 98.4% holdout recall"
   },
   "output_format": "end2end",
   "auto_fire": {
@@ -124,12 +131,12 @@
     "middle_hip_toggle": true
   },
   "calibration": {
-    "scene": "VALORANT 靶场 · PC 640 原像素 · 按住右键开镜",
-    "engine": "engine/valorant-yolo26s-640-bbf1d3f5ff94e9ef.engine",
+    "scene": "VALORANT · PC 416→416 自动标定",
+    "engine": "engine/valorant-yolo26s-416-int8-db8f56dedbba9e4e.engine",
     "source": "pc",
     "input": [
-      640,
-      640
+      416,
+      416
     ],
     "coordinate_scale": 1.3333333333333333,
     "ads": {
@@ -183,15 +190,29 @@
       }
     },
     "ads_speed": [
-      233,
-      229
+      100,
+      102
     ],
     "speed": [
-      250,
-      258
+      104,
+      106
     ],
-    "delay_ms": 33.8,
-    "measurement": "Channel measured while inference is paused. Operating estimate adds normal processing P50. The shared delay uses the larger of the two estimates."
+    "delay_ms": 21.0,
+    "measurement": "Channel measured while inference is paused (13.0 ms). Operating estimate adds normal processing P50 (3.95 ms) -> 17.0 ms; profile applies 21.0 ms with jitter margin and 20 ms design-band lower bound.",
+    "native_roi_size": 416,
+    "channel_delay_ms": 13.0,
+    "channel_mad_ms": 1.9,
+    "channel_readings": 8,
+    "stop_edge_median_ms": 14.7,
+    "start_edge_median_ms": 12.0,
+    "per_axis_tail_median_ms": {
+      "X": 12.4,
+      "Y": 13.1
+    },
+    "sample_interval_ms": 5.93,
+    "processing_ms_estimate": 3.9524,
+    "operating_delay_ms_estimate": 17.0,
+    "jitter_margin_ms": 4.0
   },
   "recoil": {
     "enabled": false,

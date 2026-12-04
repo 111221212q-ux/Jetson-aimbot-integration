@@ -1,0 +1,100 @@
+{
+  "schema": 1,
+  "name": "APEX YOLO26m 640 INT8 (优化)",
+  "engine": "engine/apex-yolo26m-640-int8-bdc0fa6f50f8c0ed.engine",
+  "labels": [
+    "body",
+    "teammate",
+    "down",
+    "fake"
+  ],
+  "targets": [
+    {
+      "label": "body",
+      "y_percent": 80
+    }
+  ],
+  "preprocess": "crop",
+  "confidence": 0.35,
+  "fov": 300,
+  "delay_ms": 60,
+  "speed": [
+    100,
+    100
+  ],
+  "ads_speed": [
+    100,
+    100
+  ],
+  "capture": {
+    "device": "/dev/video0",
+    "format": "MJPG",
+    "fps": 50,
+    "width": 1920,
+    "height": 1080,
+    "mjpeg_roi": true,
+    "source": "pc",
+    "pc": {
+      "game": "apex",
+      "input_size": 640,
+      "crop_size": 640,
+      "port": 18804,
+      "desktop_width": 2560,
+      "desktop_height": 1440,
+      "nominal_fps": 120,
+      "max_frame_age_ms": 60,
+      "cuda_graph": true
+    }
+  },
+  "contract": {
+    "sha256": "bdc0fa6f50f8c0ed49158a0ac354aa527e6b3956396a5e84d7b23f2df41cc922",
+    "tensorrt": "10.3.0",
+    "input": {
+      "name": "images",
+      "shape": [
+        1,
+        3,
+        640,
+        640
+      ],
+      "dtype": "DataType.FLOAT"
+    },
+    "output": {
+      "name": "output0",
+      "shape": [
+        1,
+        300,
+        6
+      ],
+      "dtype": "DataType.FLOAT"
+    },
+    "output_format": "end2end"
+  },
+  "aim_key": "any",
+  "control": {
+    "response_scale": 0.7,
+    "integral_cap_scale": 0.1,
+    "feedforward_scale": 0.25
+  },
+  "model_source": {
+    "description": "APEX · YOLO26m · 原像素 640",
+    "file": "apex_v26m_640.onnx",
+    "onnx_sha256": "18aed94b6714260db23fc722af444408dbe94c69d1692c2c2f6c796e242c90e8",
+    "class_mapping": {
+      "0": "body",
+      "1": "teammate",
+      "2": "down",
+      "3": "fake"
+    },
+    "original_names": "{0: 'di', 1: 'wo', 2: 'daodi', 3: 'fake'}",
+    "verification": "Nano FP16 Opt3; compared on recorded APEX frames in original-pixel 640 mode",
+    "tensorrt_build": {
+      "precision": "FP16",
+      "builder_optimization_level": 5,
+      "avg_timing": 4,
+      "workspace_mib": 1024
+    },
+    "optimization": "QDQ-Fused INT8 Opt3 (head FP16): 12.30ms -> 9.05ms (110.0 QPS), 100% holdout body recall, 0 FA"
+  },
+  "output_format": "end2end"
+}

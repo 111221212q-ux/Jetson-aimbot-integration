@@ -1,0 +1,91 @@
+{
+  "schema": 1,
+  "name": "CS2 YOLO26s 416 FP16 (原版)",
+  "engine": "engine/cs2-yolo26s-416-6efd5a1813fc9dc1.engine",
+  "labels": [
+    "ct_head",
+    "ct_body",
+    "t_head",
+    "t_body"
+  ],
+  "targets": [
+    {
+      "label": "t_head",
+      "y_percent": 50
+    },
+    {
+      "label": "t_body",
+      "y_percent": 65
+    }
+  ],
+  "preprocess": "crop",
+  "confidence": 0.25,
+  "fov": 150,
+  "delay_ms": 60,
+  "speed": [
+    100,
+    100
+  ],
+  "ads_speed": [
+    100,
+    100
+  ],
+  "capture": {
+    "device": "/dev/video0",
+    "format": "MJPG",
+    "fps": 30,
+    "source": "pc",
+    "width": 1920,
+    "height": 1080,
+    "pc": {
+      "game": "cs2",
+      "input_size": 416,
+      "crop_size": 932,
+      "port": 18804,
+      "desktop_width": 2560,
+      "desktop_height": 1440,
+      "nominal_fps": 120,
+      "max_frame_age_ms": 60,
+      "cuda_graph": true
+    }
+  },
+  "contract": {
+    "sha256": "6efd5a1813fc9dc1bb3859393783ae7a271828d1f2a49390129b86dc69d69894",
+    "tensorrt": "10.3.0",
+    "input": {
+      "name": "images",
+      "shape": [
+        1,
+        3,
+        416,
+        416
+      ],
+      "dtype": "DataType.FLOAT"
+    },
+    "output": {
+      "name": "output0",
+      "shape": [
+        1,
+        300,
+        6
+      ],
+      "dtype": "DataType.FLOAT"
+    },
+    "output_format": "end2end"
+  },
+  "aim_key": "any",
+  "output_format": "end2end",
+  "model_source": {
+    "description": "CS2 · YOLO26s · 416 · CT/T头部和身体；默认沿用原目标阵营",
+    "file": "CS2_416_v26s.onnx",
+    "onnx_sha256": "c7b0d2cc84475407c918c93b7630d971553dfe753669770887adcbc57995b09a",
+    "class_mapping": {
+      "0": "ct_head",
+      "1": "ct_body",
+      "2": "t_head",
+      "3": "t_body"
+    },
+    "original_names": "{0: '警头', 1: '警头身', 2: '匪头', 3: '匪头身'}",
+    "verification": "Nano FP16 conversion/contract and numerical fixture checks; no labeled gameplay accuracy evaluation."
+  }
+}

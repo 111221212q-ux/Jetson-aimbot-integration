@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "name": "CS2 · YOLO26s · 640",
-  "engine": "engine/cs2-yolo26s-640-402f839e29ce6d24.engine",
+  "name": "CS2 YOLO26s 640 Opt3 (无损提速)",
+  "engine": "engine/cs2-yolo26s-640-opt3-b4f28b5203d243be.engine",
   "labels": [
     "ct_head",
     "ct_body",
@@ -19,17 +19,17 @@
     },
     {
       "label": "ct_body",
-      "y_percent": 50
+      "y_percent": 80
     },
     {
       "label": "t_body",
-      "y_percent": 50
+      "y_percent": 80
     }
   ],
   "preprocess": "crop",
   "confidence": 0.4,
   "fov": 1000,
-  "delay_ms": 60,
+  "delay_ms": 22.9,
   "speed": [
     202,
     194
@@ -48,7 +48,7 @@
     "pc": {
       "game": "cs2",
       "input_size": 640,
-      "crop_size": 1280,
+      "crop_size": 640,
       "port": 18804,
       "desktop_width": 2560,
       "desktop_height": 1440,
@@ -58,7 +58,7 @@
     }
   },
   "contract": {
-    "sha256": "402f839e29ce6d24c8ce332bd229356ebd61fd4ce548965f8d6cc797cbc87db8",
+    "sha256": "b4f28b5203d243be2484b331aac76a37b9f31ca1da187aaffdf0fa4f498f79bb",
     "tensorrt": "10.3.0",
     "input": {
       "name": "images",
@@ -92,7 +92,8 @@
       "1": "ct_body",
       "2": "t_head",
       "3": "t_body"
-    }
+    },
+    "optimization": "Lossless FP16 Opt3 (INT8 gated out due to CT/T head drop): 10.65ms -> 5.79ms (172.3 QPS), 100% recall, 0 FA, IoU=1.0"
   },
   "tracking": {
     "middle_hip_toggle": true,
@@ -100,24 +101,26 @@
   },
   "auto_fire": {
     "enabled": true,
-    "inset": -0.5,
-    "body_scale": 2,
+    "inset": -0.2,
+    "body_scale": 1.0,
     "observe_only": false,
-    "burst_wait_ms": 500
+    "burst_wait_ms": 200,
+    "min_confidence": 0.5,
+    "confirm_frames": 1
   },
   "control": {
-    "response_scale": 0.6,
-    "integral_cap_scale": 0.02,
-    "feedforward_scale": 0.3,
-    "hip_response_scale": 0.6,
-    "hip_integral_cap_scale": 0.02,
-    "hip_feedforward_scale": 0.3,
+    "response_scale": 0.9,
+    "hip_response_scale": 0.9,
+    "integral_cap_scale": 0.1,
+    "hip_integral_cap_scale": 0.1,
+    "feedforward_scale": 0.6,
+    "hip_feedforward_scale": 0.6,
     "micro_enabled": false,
     "micro_strength": 20
   },
   "calibration": {
-    "scene": "CS2 练习地图 · 普通视角",
-    "engine": "engine/cs2-yolo26m-416-5587e8963f0b1efb.engine",
+    "scene": "CS2 · PC 932→416 自动标定",
+    "engine": "engine/cs2-yolo26s-416-6efd5a1813fc9dc1.engine",
     "source": "pc",
     "input": [
       416,
@@ -148,6 +151,26 @@
       202,
       194
     ],
-    "measurement_pid": 65518
+    "measurement_pid": 65518,
+    "native_roi_size": 932,
+    "channel_delay_ms": 12.7,
+    "channel_mad_ms": 2.0,
+    "channel_readings": 8,
+    "stop_edge_median_ms": 14.7,
+    "start_edge_median_ms": 14.0,
+    "per_axis_tail_median_ms": {
+      "X": 12.7,
+      "Y": 10.7
+    },
+    "sample_interval_ms": 5.89,
+    "processing_ms_estimate": 6.2391,
+    "operating_delay_ms_estimate": 18.9,
+    "jitter_margin_ms": 4.0,
+    "delay_ms": 22.9,
+    "ads_speed": [
+      100,
+      100
+    ],
+    "measurement": "Channel measured while inference is paused (12.7 ms). Operating estimate adds normal processing P50 (6.24 ms) -> 18.9 ms; profile applies 22.9 ms with jitter margin and 20 ms design-band lower bound."
   }
 }
