@@ -3,8 +3,8 @@
 //    同一份拟合; 输出模式只给"激励计划 (hid 一套, pad 与 p5g 共用一套) + 注入单位 +
 //    聚合诊断 + 回写的延迟 VAR 名")。
 //
-//  标定只出**环路延迟 L**。速度是四个逐轴倍率的手动项 (core/state.h 的 spd), 标定
-//  既不测速度也不回写速度 —— 激励段里顺带量到的屏速只进日志, 供现场手算 spd 起点。
+//  标定输出**环路延迟 L**，并在 HID 模式下按激励段实测屏速与注入速率同步估算逐轴
+//  灵敏度 (native source px/count)，由调用方按坐标比例换算为对应拉枪速度倍率 spd。
 //
 //  --- 观测模型 (一切读数的出发点) ---
 //  命令在 t₀ 变 (+激励), 画面在 t₀+L 才动: 第 k 帧 (时刻 tₖ) 的位移 = 画面在
@@ -226,10 +226,12 @@ public:
     void mark_skipped(int i);
     void clear();
     std::vector<CalSegWin> snapshot() const;
+    bool ads() const;
     size_t size() const;
 private:
     mutable std::mutex mtx_;
     std::vector<CalSegWin> segs_;
+    bool ads_ = false;
 };
 extern CalWinTable g_cal_win;
 
@@ -275,13 +277,27 @@ struct CalResult {
     float consist_diff = 0, consist_tol = 0;   // 尾迹−停止沿 的差与其容差 (诊断行)
     float dt_ms = 0;                      // 实测采样间隔中位 (读数分辨率的出处)
     bool  used_edges = false;             // 尾迹族不可用, 退回停止沿族
+    bool  ads = false;                    // 标定时是否处于开镜态 (决定写回 speed 或 ads_speed)
+    float px_per_count[2] = {0, 0};       // HID 逐轴实测灵敏度 (native source px/count; 0 = 不可用)
+    float px_per_count_mad[2] = {0, 0};   // 逐轴实测灵敏度散度 (MAD)
+    int   px_per_count_n[2] = {0, 0};     // 逐轴有效段数 (需覆盖正反两向且相对 MAD ≤ 15%)
     int   n_seg_ok = 0, n_seg_all = 0;
     CalSegDiag diag[CAL_SEGS_MAX];             // 按计划槽位索引 (只有激励段被填)
 };
 
+// HID 实测灵敏度 (native source px/count) 与坐标比例 (native_px / control_px) → spd 倍率。
+// 返回 0 表示输入无效或越界，调用方保持原值不写回。
+inline int cal_speed_from_ppc(float px_per_count, float coordinate_scale) {
+    if (!(px_per_count > 1e-4f) || !(coordinate_scale > 0.0f)) return 0;
+    const double s_ctrl = (double)px_per_count / (double)coordinate_scale;
+    const double raw = (double)SPD_BASE * (double)S_HID_BASE / s_ctrl;
+    if (!std::isfinite(raw) || raw < (double)SPD_MIN || raw > (double)SPD_MAX) return 0;
+    return spd_clamp((long)std::lround(raw));
+}
+
 // 拟合: 历史样本 + 段窗口快照 → 结果 (账本不参与: 测量完全来自屏幕位移)。
 CalResult cal_fit(CalMode mode, const std::deque<CalibSample>& hist,
-                  const std::vector<CalSegWin>& plan);
+                  const std::vector<CalSegWin>& plan, bool ads = false);
 
 // 回执码: 1 = 成功 (延迟实测出来且落在物理带内), 2 = 失败。成功判定唯一下游 = L。
 int cal_done_code(const CalResult& r);

@@ -69,8 +69,10 @@
 #include <unistd.h>
 
 #include "core/calib.h"
+#include "core/auto_crouch.h"
 #include "core/auto_flash.h"
 #include "core/fire_burst.h"
+#include "core/spray_body.h"
 #include "core/control.h"
 #include "core/recoil.h"
 #include "io/direction_alert.h"
@@ -94,19 +96,26 @@ static std::string get_input_with_default(const std::string& prompt, const std::
 }
 
 // ========================= main =========================
-static FireDecision auto_fire_tick(AutoFire& machine,const AutoFireConfig& config,uint16_t physical,int fps,bool hidg,bool ads_ready){
+static FireDecision auto_fire_tick(AutoFire& machine,const AutoFireConfig& config,uint16_t physical,int fps,bool hidg,bool ads_ready,
+                                   bool* target_approaching=nullptr,float approach_px=0){
+    if(target_approaching)*target_approaching=false;
     FireFrame f;
     const bool ads=(physical&RIGHT_KEY)!=0;
+    const bool manual_fire=(physical&LEFT_KEY)!=0;
     f.continuous_hip=!ads&&g_hip_continuous.load();
     f.armed=hidg&&g_aim_enabled.load()&&(ads||f.continuous_hip)&&!(physical&BOTH_SIDE_KEYS)&&
             !g_calib_collect.load()&&!g_calib_request.load();
+    const bool approach_armed=target_approaching&&approach_px>0&&hidg&&g_aim_enabled.load()&&
+        (ads||(f.continuous_hip&&config.hip_enabled)||manual_fire)&&
+        !(physical&SIDE_KEY)&&!g_calib_collect.load()&&!g_calib_request.load();
     f.period_ms=1000.0/std::max(1,fps);
     f.ads_ready=ads_ready;
-    if(config.enabled&&f.armed&&ads_ready&&(!f.continuous_hip||config.hip_enabled)){
+    if((config.enabled&&f.armed&&ads_ready&&(!f.continuous_hip||config.hip_enabled))||approach_armed){
         float px,py,vx,vy,ax,ay,le,dt,alpha,beta;
         std::chrono::steady_clock::time_point tp;
         {std::lock_guard<std::mutex> lock(g_target.mtx);
          f.box=g_target.fire;f.epoch=g_target.epoch;
+         f.velocity_trusted=f.box.velocity_trusted;
          f.valid=g_target.valid&&f.box.ballistic_selection==g_ballistic_selection.load()&&
              source_fresh(g_target.source,g_pc_source_epoch.load(),
              std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
@@ -127,10 +136,22 @@ static FireDecision auto_fire_tick(AutoFire& machine,const AutoFireConfig& confi
             auto now=g_counts.cum();
             f.observed_shift_x=-s_hid_now(ads,0)*float(now.first-past.first);
             f.observed_shift_y=-s_hid_now(ads,1)*float(now.second-past.second);
-            f.shift_x=px-f.box.aim_x+(vx+ex)*horizon+.5f*ax*horizon*horizon-
+            const float lookahead_x=bounded_lookahead(vx+ex,f.box.w,f.velocity_trusted);
+            f.shift_x=px-f.box.aim_x+(vx+ex)*horizon+.5f*ax*horizon*horizon+lookahead_x-
                       s_hid_now(ads,0)*float(now.first-past.first);
             f.shift_y=py-f.box.aim_y+(vy+ey)*horizon+.5f*ay*horizon*horizon-
                       s_hid_now(ads,1)*float(now.second-past.second);
+            if(approach_armed&&f.box.sequence&&f.ballistic_ready&&
+               (f.box.enemy||(config.allow_ai&&f.box.ai))&&
+               std::isfinite(f.box.confidence)&&f.box.confidence>=config.min_confidence&&
+               std::isfinite(f.shift_x)&&std::isfinite(f.shift_y)&&
+               std::isfinite(f.observed_shift_x)&&std::isfinite(f.observed_shift_y)){
+                const float pred_d=std::hypot(f.box.aim_x+f.shift_x-f.reference_x,
+                                              f.box.aim_y+f.shift_y-f.reference_y);
+                const float obs_d=std::hypot(f.box.aim_x+f.observed_shift_x-f.reference_x,
+                                             f.box.aim_y+f.observed_shift_y-f.reference_y);
+                *target_approaching=std::min(pred_d,obs_d)<=approach_px;
+            }
         }
     }
     auto result=machine.step(config,f);
@@ -166,6 +187,11 @@ int main(int argc, char* argv[]) {
     AutoFire auto_fire_machine;
     int burst_interval_ms=0,burst_wait_ms=0;
     int burst_min_shots=1,burst_max_shots=3;
+    bool auto_crouch_enabled=false;
+    int auto_crouch_lead_ms=80,auto_crouch_approach_px=180,auto_crouch_hold_ms=0;
+    int spray_body_shots=4;
+    double spray_body_period_ms=100.0;
+    std::string spray_body_classes,spray_head_classes;
     std::array<RecoilConfig,3> recoil_configs;
     std::array<int,3> sniper_ads_ms{-1,-1,-1};
     SniperAdsGate sniper_ads;
@@ -228,8 +254,12 @@ int main(int argc, char* argv[]) {
         else if (arg=="--pad-dump") pad_dump=true;
         else if (arg=="--capture-format"&&i+1<argc) capture.format=argv[++i];
         else if (arg=="--capture-source"&&i+1<argc){
-            capture.source=argv[++i];if(capture.source!="camera"&&capture.source!="pc")return 1;
+            capture.source=argv[++i];if(capture.source!="camera"&&capture.source!="pc"&&capture.source!="obs")return 1;
         }
+        else if (arg=="--obs-port"&&i+1<argc){capture.obs_port=std::stoi(argv[++i]);if(capture.obs_port<1024||capture.obs_port>65535)return 1;}
+        else if (arg=="--obs-codec"&&i+1<argc){capture.obs_codec=argv[++i];if(capture.obs_codec!="h264"&&capture.obs_codec!="h265")return 1;}
+        else if (arg=="--obs-bind"&&i+1<argc){capture.obs_bind=argv[++i];if(capture.obs_bind.empty())return 1;}
+        else if (arg=="--obs-crop-size"&&i+1<argc){capture.obs_crop_size=std::stoi(argv[++i]);if(capture.obs_crop_size<64||capture.obs_crop_size>2160)return 1;}
         else if (arg=="--pc-port"&&i+1<argc){capture.pc_port=std::stoi(argv[++i]);if(capture.pc_port<1024||capture.pc_port>65535)return 1;}
         else if (arg=="--pc-game-code"&&i+1<argc){capture.pc_game_code=std::stoi(argv[++i]);if(capture.pc_game_code<1||capture.pc_game_code>4)return 1;}
         else if (arg=="--pc-crop-size"&&i+1<argc){capture.pc_crop_size=std::stoi(argv[++i]);if(capture.pc_crop_size!=416&&capture.pc_crop_size!=640&&capture.pc_crop_size!=932&&capture.pc_crop_size!=1280)return 1;}
@@ -298,6 +328,17 @@ int main(int argc, char* argv[]) {
             g_aim_output_limit.store(limit/1000.0f);
         }
         else if (arg=="--middle-hip-toggle") middle_hip_toggle=true;
+        else if (arg=="--human-motion") g_human_motion_enabled.store(true);
+        else if (arg=="--spray-body"&&i+1<argc){
+            std::istringstream in(argv[++i]);std::string extra;
+            if(!(in>>spray_body_shots>>capture.spray_body_y_percent>>spray_body_period_ms)||in>>extra||
+               spray_body_shots<1||spray_body_shots>100||
+               !std::isfinite(capture.spray_body_y_percent)||capture.spray_body_y_percent<0||capture.spray_body_y_percent>100||
+               !std::isfinite(spray_body_period_ms)||spray_body_period_ms<20.0||spray_body_period_ms>60000.0)return 1;
+            capture.spray_body_enabled=true;
+        }
+        else if (arg=="--spray-body-classes"&&i+1<argc) spray_body_classes=argv[++i];
+        else if (arg=="--spray-head-classes"&&i+1<argc) spray_head_classes=argv[++i];
         else if (arg=="--auto-fire") auto_fire_config.enabled=true;
         else if (arg=="--secondary-auto-fire") secondary_auto_fire=true;
         else if (arg=="--auto-fire-burst"&&i+1<argc){
@@ -307,6 +348,17 @@ int main(int argc, char* argv[]) {
             in>>std::ws;
             if(!in.eof()&&(!(in>>burst_min_shots>>burst_max_shots)||in>>extra||
                            burst_min_shots<1||burst_max_shots<burst_min_shots))return 1;
+        }
+        else if (arg=="--auto-fire-crouch"&&i+1<argc){
+            std::istringstream in(argv[++i]);std::string extra;
+            if(!(in>>auto_crouch_lead_ms)||auto_crouch_lead_ms<0||auto_crouch_lead_ms>500)return 1;
+            in>>std::ws;
+            if(!in.eof()){
+                if(!(in>>auto_crouch_approach_px)||auto_crouch_approach_px<1||auto_crouch_approach_px>2000)return 1;
+                in>>std::ws;
+                if(!in.eof()&&(!(in>>auto_crouch_hold_ms)||in>>extra||auto_crouch_hold_ms<0||auto_crouch_hold_ms>2000))return 1;
+            }
+            auto_crouch_enabled=true;
         }
         else if ((arg=="--auto-flash-height"||arg=="--auto-flash-frames")&&i+1<argc){
             const bool height=arg=="--auto-flash-height";
@@ -465,6 +517,23 @@ int main(int argc, char* argv[]) {
             capture.auto_fire_classes.push_back(value);
         }
     }
+    if(!spray_body_classes.empty()){
+        std::istringstream ids(spray_body_classes);std::string item;
+        while(std::getline(ids,item,',')){
+            size_t used=0;int value=std::stoi(item,&used);
+            if(used!=item.size()||value<0||(capture.expected_classes&&value>=capture.expected_classes))return 1;
+            capture.spray_body_classes.push_back(value);
+        }
+    }
+    if(!spray_head_classes.empty()){
+        std::istringstream ids(spray_head_classes);std::string item;
+        while(std::getline(ids,item,',')){
+            size_t used=0;int value=std::stoi(item,&used);
+            if(used!=item.size()||value<0||(capture.expected_classes&&value>=capture.expected_classes))return 1;
+            capture.spray_head_classes.push_back(value);
+        }
+    }
+    if(capture.spray_body_enabled&&capture.spray_body_classes.empty())return 1;
     if(capture.expected_classes&&capture.auto_fire_ai_class>=capture.expected_classes)return 1;
     if(capture.expected_classes&&capture.auto_fire_body_class>=capture.expected_classes)return 1;
     if(!capture.direction_game.empty()){
@@ -698,6 +767,10 @@ int main(int argc, char* argv[]) {
             std::cerr<<"[AUTO_FLASH] Disabled: Mouse4 requires a five-button HID descriptor\n";
             capture.auto_flash_height=0;
         }
+        if(auto_crouch_enabled&&!hid_gadget_has_side_buttons()){
+            std::cerr<<"[AUTO_CROUCH] Disabled: Mouse4 requires a five-button HID descriptor\n";
+            auto_crouch_enabled=false;
+        }
     }
     else if (!sim_mode) { if (!hid_mouse_start(state,usb,a_D)) return 1; }
 
@@ -771,9 +844,16 @@ int main(int argc, char* argv[]) {
     const std::string hip_game=gadget_mode&&capture.direction_game=="delta-force"?capture.direction_game:"";
     DirectionAlert hip_status(hip_game);
     AutoFlash auto_flash;
+    PreFireCrouch auto_crouch;
     FireBurst fire_burst;
+    SprayBodyMode spray_body_mode;
     if(capture.auto_flash_height)std::cout<<"[AUTO_FLASH] Mouse4 threshold "<<capture.auto_flash_height
         <<" native px, confirm "<<auto_flash_frames<<" frames\n";
+    if(auto_crouch_enabled)std::cout<<"[AUTO_CROUCH] Mouse4 lead "<<auto_crouch_lead_ms
+        <<" ms, approach "<<auto_crouch_approach_px<<" px, hold "<<auto_crouch_hold_ms<<" ms\n";
+    if(capture.spray_body_enabled)std::cout<<"[SPRAY_BODY] >= "<<spray_body_shots
+        <<" shots -> body "<<capture.spray_body_y_percent<<"% (period "<<spray_body_period_ms<<" ms)\n";
+    if(g_human_motion_enabled.load())std::cout<<"[HUMAN_MOTION] enabled (two-stage flick, organic arc, inertia tail, human click cadence)\n";
     while (global_running) {
         struct epoll_event evs[1];
         int nf=epoll_wait(ep,evs,1,500);
@@ -795,6 +875,8 @@ int main(int argc, char* argv[]) {
             if(secondary_recoil_slot&&weapon_slot.update((b&SIDE_KEY)!=0,slot_trigger,std::chrono::steady_clock::now())){
                 recoil_machine=Recoil{};
                 g_recoil_reference.store({});
+                spray_body_mode.reset();
+                g_spray_body_active.store(false,std::memory_order_relaxed);
                 if(has_ballistics){
                     const auto next=(g_ballistic_selection.load()&~uint64_t(3))+4+weapon_slot.active();
                     std::lock_guard<std::mutex> lock(g_target.mtx);
@@ -830,8 +912,9 @@ int main(int argc, char* argv[]) {
                 const bool automatic=!recoil_config.reference_mode&&!physical_left&&auto_accepted;
                 const bool firing=automatic||recoil_firing(physical_left,auto_requested,auto_accepted);
                 const auto now=std::chrono::steady_clock::now().time_since_epoch();
-                const bool hip_armed=recoil_hip_fire&&g_hip_continuous.load();
-                const bool view_active=recoil_view_active((b&RIGHT_KEY)!=0,hip_armed,physical_left,
+                const bool hip_armed=recoil_hip_fire&&(g_hip_continuous.load()||(recoil_config.reference_mode&&physical_left));
+                const bool hip_trigger=physical_left||(recoil_config.reference_mode&&recoil_hip_fire&&firing);
+                const bool view_active=recoil_view_active((b&RIGHT_KEY)!=0,hip_armed,hip_trigger,
                     capture.source!="pc"||pc_capture_valid_until_us.load()>
                         std::chrono::duration_cast<std::chrono::microseconds>(now).count());
                 return recoil_machine.step(recoil_config,
@@ -844,6 +927,18 @@ int main(int argc, char* argv[]) {
                 recoil=recoil_step(g_auto_fire_requested.load());
                 g_recoil_reference.store(recoil.reference);
             }
+            if(capture.spray_body_enabled){
+                const bool spray_permitted=gadget_mode&&g_aim_enabled.load()&&
+                    !g_calib_collect.load()&&!g_calib_request.load()&&!(b&BOTH_SIDE_KEYS);
+                const bool spray_firing=(b&LEFT_KEY)!=0||g_auto_fire_accepted.load();
+                const double spray_now_ms=std::chrono::duration<double,std::milli>(
+                    std::chrono::steady_clock::now().time_since_epoch()).count();
+                const double slot_period=(recoil_config.enabled&&recoil_config.period_ms>0)?
+                    recoil_config.period_ms:spray_body_period_ms;
+                g_spray_body_active.store(
+                    spray_body_mode.step(true,spray_permitted,spray_firing,spray_now_ms,slot_period,spray_body_shots),
+                    std::memory_order_relaxed);
+            }
             control_apply(cam_fps,rpt.data(),x,y,false,middle_hip_toggle);
             const int ads_delay=sniper_ads_ms[weapon_slot.active()];
             const auto ads_now=std::chrono::duration_cast<std::chrono::microseconds>(
@@ -851,14 +946,44 @@ int main(int argc, char* argv[]) {
             const bool ads_ready=sniper_ads.ready(weapon_slot.active(),ads_delay,(b&RIGHT_KEY)!=0,ads_now);
             auto active_fire_config=auto_fire_config;
             active_fire_config.enabled|=secondary_auto_fire&&weapon_slot.active()==2;
-            auto fire=auto_fire_tick(auto_fire_machine,active_fire_config,b,cam_fps,gadget_mode,ads_ready);
+            bool crouch_approaching=false;
+            auto fire=auto_fire_tick(auto_fire_machine,active_fire_config,b,cam_fps,gadget_mode,ads_ready,
+                                     auto_crouch_enabled?&crouch_approaching:nullptr,float(auto_crouch_approach_px));
+            CrouchDecision crouch;
+            if(auto_crouch_enabled){
+                static std::mt19937 crouch_rng{std::random_device{}()};
+                static bool prev_crouch_press=false;
+                static int human_crouch_hold_ms=13;
+                const bool ads_now_down=(b&RIGHT_KEY)!=0;
+                const bool hip_now=!ads_now_down&&g_hip_continuous.load()&&active_fire_config.hip_enabled;
+                const bool crouch_armed=gadget_mode&&g_aim_enabled.load()&&
+                    (ads_now_down||hip_now||(b&LEFT_KEY)!=0)&&
+                    !(b&SIDE_KEY)&&!g_calib_collect.load()&&!g_calib_request.load();
+                const bool crouch_live=active_fire_config.enabled&&!active_fire_config.observe_only;
+                const int eff_hold=(auto_crouch_hold_ms==0&&g_human_motion_enabled.load())?human_crouch_hold_ms:auto_crouch_hold_ms;
+                crouch=auto_crouch.step(crouch_live,crouch_armed,crouch_approaching,
+                                        fire.would_fire&&!active_fire_config.observe_only,
+                                        g_auto_fire_accepted.load(),(b&SIDE_KEY2)!=0,
+                                        ads_now/1000,auto_crouch_lead_ms,eff_hold);
+                if(!crouch.press_crouch&&prev_crouch_press){
+                    human_crouch_hold_ms=std::uniform_int_distribution<int>(8,22)(crouch_rng);
+                }
+                prev_crouch_press=crouch.press_crouch;
+                if(crouch.hold_fire){
+                    fire.press=false;
+                    fire.reason=FireReason::CrouchSettling;
+                }
+            }
             if(burst_interval_ms){
                 fire.press=fire_burst.step(fire.press,(b&LEFT_KEY)!=0,g_auto_fire_accepted.load(),
-                                           ads_now/1000,burst_interval_ms,burst_wait_ms,burst_min_shots,burst_max_shots);
-                if(fire.would_fire&&!auto_fire_config.observe_only&&!fire.press)fire.reason=FireReason::BurstPause;
+                                           ads_now/1000,burst_interval_ms,burst_wait_ms,burst_min_shots,burst_max_shots,
+                                           g_human_motion_enabled.load());
+                if(fire.would_fire&&!auto_fire_config.observe_only&&!fire.press&&fire.reason!=FireReason::CrouchSettling)
+                    fire.reason=FireReason::BurstPause;
             }
             g_auto_fire_requested=fire.press;
             uint16_t merged=fire_buttons(b,fire.press);
+            if(crouch.press_crouch)merged|=SIDE_KEY2;
             if(capture.auto_flash_height){
                 const bool permitted=g_aim_enabled.load()&&!g_calib_collect.load()&&!g_calib_request.load()&&!(b&BOTH_SIDE_KEYS);
                 const bool armed=(b&(RIGHT_KEY|LEFT_KEY))||g_auto_fire_accepted.load();
@@ -931,6 +1056,7 @@ int main(int argc, char* argv[]) {
     }
 
     global_running=false;
+    g_spray_body_active.store(false,std::memory_order_relaxed);
     g_save_cv.notify_all();
     // 输出后端先停 (它持有 UDC 的 raw_gadget 会话), 再停输入读取线程与其它线程
     if (p5g_mode) pad_p5g_stop();

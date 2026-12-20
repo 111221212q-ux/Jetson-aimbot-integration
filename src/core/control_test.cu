@@ -31,6 +31,10 @@
 #include <unistd.h>
 
 #include "core/calib.h"
+#include "core/auto_crouch.h"
+#include "core/fire_burst.h"
+#include "core/human_motion.h"
+#include "core/spray_body.h"
 #include "core/target_lock.h"
 #include "../../scripts/test/target_lock_cases.h"
 #include "../../scripts/test/auto_fire_cases.h"
@@ -773,6 +777,229 @@ int main() {
         estimator_step(next,std::chrono::steady_clock::now(),true,x,y,60,2,true);
         const auto center=tick();
         CHECK(center.first>0&&center.second>0,"The next frame without a reticle uses the frame center");
+    }
+    std::cout << "[adaptive_beta] Camera-only X-axis catch-up without Y-axis crouch spike or PC jitter\n";
+    {
+        g_counts.clear();
+        EstimatorState jitter_st, fast_st, pc_st, crouch_st, crouch_pc_st;
+        auto t0 = std::chrono::steady_clock::now();
+        // 1) Alternating ±1.5px jitter at 240fps must keep velocity near 0 (no boost).
+        for (int i = 0; i < 40; ++i) {
+            float x = (i & 1) ? 1.5f : -1.5f;
+            estimator_step(jitter_st, shift_ms(t0, i * 4.167), true, x, 0.0f, 37.0f, 2.0f,
+                           false, false, nullptr, {}, false, 0, true);
+        }
+        CHECK(std::fabs(jitter_st.fvx) < 0.05f && std::fabs(jitter_st.fast_in_x) < 1.0f,
+              "Alternating small box jitter keeps baseline velocity calm");
+        // 2) Camera mode (adaptive_velocity=true): fast X target converges faster than PC baseline
+        //    without overshoot, and activates velocity_trusted for moving-target auto-fire.
+        bool cam_trusted = false;
+        for (int i = 0; i < 26; ++i) {
+            float x = 0.8f * (i * 4.167f);
+            estimator_step(fast_st, shift_ms(t0, i * 4.167), true, x, 0.0f, 37.0f, 3.0f,
+                           false, false, nullptr, {}, false, 0, true);
+            std::lock_guard<std::mutex> lk(g_target.mtx);
+            cam_trusted = cam_trusted || g_target.fire.velocity_trusted;
+        }
+        // 3) PC mode (adaptive_velocity=false, default): keeps pure baseline beta & velocity_trusted=false.
+        bool pc_trusted = false;
+        for (int i = 0; i < 26; ++i) {
+            float x = 0.8f * (i * 4.167f);
+            estimator_step(pc_st, shift_ms(t0, i * 4.167), true, x, 0.0f, 37.0f, 3.0f);
+            std::lock_guard<std::mutex> lk(g_target.mtx);
+            pc_trusted = pc_trusted || g_target.fire.velocity_trusted;
+        }
+        CHECK(cam_trusted && !pc_trusted,
+              "Camera mode enables moving-target velocity_trusted while PC mode stays false");
+        CHECK(fast_st.fvx > pc_st.fvx * 1.30f && fast_st.fvx < 0.92f,
+              "Camera mode accelerates X velocity cleanly without overshoot");
+        CHECK(pc_st.fast_in_x == 0.0f,
+              "PC mode stays strictly on baseline alpha-beta");
+        // 4) Sudden vertical shift (crouch camera drop) must NOT boost Y velocity in camera mode.
+        for (int i = 0; i < 20; ++i) {
+            float y = -0.35f * (i * 4.167f);
+            estimator_step(crouch_st, shift_ms(t0, i * 4.167), true, 0.0f, y, 37.0f, 2.0f,
+                           false, false, nullptr, {}, false, 0, true);
+            estimator_step(crouch_pc_st, shift_ms(t0, i * 4.167), true, 0.0f, y, 37.0f, 2.0f);
+        }
+        CHECK(crouch_st.fast_in_y == 0.0f && std::fabs(crouch_st.fvy - crouch_pc_st.fvy) < 1e-5f,
+              "Y-axis stays on baseline beta during crouch camera drop (no vertical overshoot)");
+        CHECK(bounded_lookahead(0.8f, 30.0f, true) == 0.0f && bounded_lookahead(0.8f, 30.0f, false) == 0.0f,
+              "Blind extra horizontal lookahead is disabled for tactical stopping accuracy");
+    }
+    std::cout << "[auto_crouch] Pre-fire Mouse4 crouch lead, early approach, hold and instant disarm\n";
+    {
+        PreFireCrouch c;
+        // 1) Disabled or disarmed never presses Mouse4.
+        auto d = c.step(false, true, true, true, false, false, 100, 80, 200);
+        CHECK(!d.press_crouch && !d.hold_fire, "Disabled crouch never presses Mouse4 or delays fire");
+        d = c.step(true, false, true, true, false, false, 100, 80, 200);
+        CHECK(!d.press_crouch && !d.hold_fire, "Disarmed state never presses Mouse4");
+        // 2) Early approach starts crouching BEFORE alignment -> zero extra delay when aligned after lead_ms.
+        d = c.step(true, true, true, false, false, false, 1000, 80, 200);
+        CHECK(d.press_crouch && !d.hold_fire, "Approaching target presses Mouse4 early before firing");
+        d = c.step(true, true, true, true, false, false, 1050, 80, 200);
+        CHECK(d.press_crouch && d.hold_fire, "Shot before lead_ms elapses waits while Mouse4 stays held");
+        d = c.step(true, true, true, true, false, false, 1080, 80, 200);
+        CHECK(d.press_crouch && !d.hold_fire, "Shot fires immediately once lead_ms has elapsed since early crouch");
+        // 3) Zero hold_ms releases crouch immediately when target disappears (post-kill).
+        d = c.step(true, true, false, false, false, false, 1081, 80, 0);
+        CHECK(!d.press_crouch && !d.hold_fire, "Zero hold_ms releases Mouse4 immediately once target disappears");
+        // 3b) Nonzero hold_ms keeps crouch held during brief target drop, then releases cleanly.
+        d = c.step(true, true, true, false, false, false, 1100, 80, 200);
+        d = c.step(true, true, false, false, false, false, 1200, 80, 200);
+        CHECK(d.press_crouch && !d.hold_fire, "Brief target gap stays crouched during optional hold_ms grace");
+        d = c.step(true, true, false, false, false, false, 1300, 80, 200);
+        CHECK(!d.press_crouch && !d.hold_fire, "Sustained target loss releases Mouse4 cleanly");
+        // 4) Sudden on-crosshair peek presses Mouse4 first and delays shot for lead_ms.
+        d = c.step(true, true, true, true, false, false, 2000, 80, 200);
+        CHECK(d.press_crouch && d.hold_fire, "Sudden peek holds fire until crouch lead completes");
+        // 5) Disarm releases Mouse4 immediately with zero hold_ms delay.
+        d = c.step(true, false, false, false, false, false, 2010, 80, 200);
+        CHECK(!d.press_crouch && !d.hold_fire, "Disarm releases Mouse4 immediately");
+        // 6) Already physically holding Mouse4 avoids redundant fire delay.
+        d = c.step(true, false, false, false, false, true, 3000, 80, 200);
+        CHECK(!d.press_crouch && !d.hold_fire, "Physical crouch while disarmed tracks start timestamp");
+        d = c.step(true, true, true, true, false, true, 3100, 80, 200);
+        CHECK(d.press_crouch && !d.hold_fire, "Prior physical Mouse4 crouch satisfies lead_ms with zero delay");
+    }
+    std::cout << "[human_motion] Two-stage flick, organic arc, inertia coast-down and human click cadence\n";
+    {
+        HumanMotionShaper hm(42);
+        float vx = 2.0f, vy = 0.0f;
+        hm.shape(vx, vy, 90.0f, 0.0f, 3.0f, 3.0f, 1, 1.0f);
+        CHECK(std::fabs(vx) < 0.05f && std::fabs(vy) < 0.05f,
+              "Human motion suppresses robotic tick-1 velocity step during onset pause");
+        float ox0 = 0.0f, oy0 = 0.0f;
+        hm.aim_offset(ox0, oy0);
+        CHECK(std::fabs(ox0) <= 7.0f && std::fabs(oy0) <= 3.0f,
+              "Large flick seeds a bounded primary ballistic overshoot/undershoot bias");
+        float max_perp = 0.0f, final_vx = 0.0f;
+        bool bounded = true;
+        for (int t = 0; t < 130; ++t) {
+            vx = 2.0f; vy = 0.0f;
+            hm.shape(vx, vy, 90.0f, 0.0f, 3.0f, 3.0f, 1, 1.0f);
+            if (std::fabs(vx) > 3.0f + 1e-5f || std::fabs(vy) > 3.0f + 1e-5f) bounded = false;
+            max_perp = std::max(max_perp, std::fabs(vy));
+            final_vx = vx;
+        }
+        CHECK(bounded, "Shaped synthetic velocities stay strictly inside speed limits");
+        CHECK(final_vx > 1.5f && max_perp > 0.04f && max_perp < 0.55f,
+              "Human motion ramps cleanly with an organic wrist-pivot arc mid-flick");
+        // Approaching close to target decays primary bias & tapers perpendicular arc cleanly.
+        float close_perp = 0.0f;
+        for (int t = 0; t < 120; ++t) {
+            vx = 0.25f; vy = 0.0f;
+            hm.shape(vx, vy, 2.0f, 0.0f, 3.0f, 3.0f, 1, 1.0f);
+            close_perp = std::fabs(vy);
+        }
+        CHECK(close_perp < 0.05f, "Perpendicular arc tapers cleanly near target for headshot accuracy");
+        float ox = 0.0f, oy = 0.0f;
+        hm.aim_offset(ox, oy);
+        CHECK(std::fabs(ox) <= 1.4f && std::fabs(oy) <= 1.2f,
+              "Primary flick bias decays into tight head-region micro-breathing");
+        // Smooth post-target deceleration follow-through (coast-down <= 18ms)
+        vx = 1.8f; vy = 0.0f;
+        for (int t = 0; t < 60; ++t) { vx = 1.8f; vy = 0.0f; hm.shape(vx, vy, 60.0f, 0.0f, 3.0f, 3.0f, 1, 1.0f); }
+        // Zero-phase-lag braking check: once tracking is active, braking to 0 responds immediately without lag overshoot.
+        vx = 0.0f; vy = 0.0f;
+        hm.shape(vx, vy, 0.5f, 0.0f, 3.0f, 3.0f, 1, 1.0f);
+        CHECK(std::fabs(vx) < 0.08f, "Zero-phase-lag braking stops immediately at target without phase-lag overshoot");
+        for (int t = 0; t < 20; ++t) { vx = 1.8f; vy = 0.0f; hm.shape(vx, vy, 60.0f, 0.0f, 3.0f, 3.0f, 1, 1.0f); }
+        float cvx = 0.0f, cvy = 0.0f;
+        const bool coast1 = hm.coast(cvx, cvy, 3.0f, 3.0f, 1.0f);
+        CHECK(coast1 && cvx > 0.5f && cvx < 2.2f, "Target loss triggers smooth inertia follow-through instead of 1ms brick-wall stop");
+        bool still_coasting = true;
+        for (int t = 0; t < 25; ++t) still_coasting = hm.coast(cvx, cvy, 3.0f, 3.0f, 1.0f);
+        CHECK(!still_coasting && cvx == 0.0f && cvy == 0.0f, "Coast-down tail terminates cleanly within 18ms");
+        // Reset clears engagement cleanly
+        hm.reset();
+        hm.aim_offset(ox, oy);
+        CHECK(ox == 0.0f && oy == 0.0f, "Reset clears engagement state cleanly");
+        // Verify control_apply respects g_human_motion_enabled toggle cleanly.
+        g_human_motion_enabled.store(true);
+        reset_tick();
+        arm_target(80.0f, 0.0f);
+        g_aim_enabled = true;
+        uint8_t rpt[HID_REPORT_LEN] = {};
+        rpt[1] = RIGHT_KEY;
+        control_apply(240, rpt, 0, 0, false);
+        const int16_t tick1_dx = (int16_t)(rpt[3] | (rpt[4] << 8));
+        CHECK(std::abs(tick1_dx) <= 1, "Enabled human_motion avoids abrupt tick-1 count jump in control_apply");
+        g_human_motion_enabled.store(false);
+        // Verify FireBurst human click hold duration (35–72ms) vs default 17ms
+        FireBurst fb_std(7), fb_hum(7);
+        int std_hold = 0, hum_hold = 0;
+        bool acc_s = false, acc_h = false;
+        for (int ms = 0; ms < 100; ++ms) {
+            bool ps = fb_std.step(true, false, acc_s, ms, 114, 400, 1, 1, false);
+            if (ps) ++std_hold;
+            acc_s = ps;
+            bool ph = fb_hum.step(true, false, acc_h, ms, 114, 400, 1, 1, true);
+            if (ph) ++hum_hold;
+            acc_h = ph;
+        }
+        CHECK(std_hold >= 16 && std_hold <= 19, "Standard FireBurst preserves exact 17ms click duration");
+        CHECK(hum_hold >= 34 && hum_hold <= 80, "Human cadence FireBurst uses realistic right-skewed 34-78ms click hold");
+        // Verify C1 physical handoff: riding user's active physical motion reduces onset delay
+        HumanMotionShaper hm_hand(99);
+        for (int t = 0; t < 25; ++t) hm_hand.observe_physical(1.2f, 0.0f, 1.0f);
+        vx = 2.0f; vy = 0.0f;
+        hm_hand.shape(vx, vy, 80.0f, 0.0f, 3.0f, 3.0f, 1, 1.0f);
+        CHECK(vx > 0.3f, "C1 physical handoff preserves existing hand momentum on aligned engagement");
+        // Verify click-onset finger micro-dip is gentle and bounded
+        HumanMotionShaper hm_dip(11);
+        for (int t = 0; t < 50; ++t) { vx = 0.0f; vy = 0.0f; hm_dip.shape(vx, vy, 1.0f, 0.0f, 3.0f, 3.0f, 1, 1.0f); }
+        hm_dip.notify_click();
+        float dip_sum_y = 0.0f;
+        for (int t = 0; t < 30; ++t) {
+            vx = 0.0f; vy = 0.0f;
+            hm_dip.shape(vx, vy, 1.0f, 0.0f, 3.0f, 3.0f, 1, 1.0f);
+            dip_sum_y += vy;
+        }
+        CHECK(dip_sum_y > 0.35f && dip_sum_y < 1.8f, "Click-onset finger micro-dip stays subtle and inside head region");
+        // Verify organic quantization conserves total displacement with zero drift
+        HumanMotionShaper hm_q(21);
+        float rx = 0.0f, ry = 0.0f;
+        int total_x = 0;
+        for (int t = 0; t < 400; ++t) {
+            rx += 0.37f;
+            int sx = 0, sy = 0;
+            hm_q.quantize(rx, ry, sx, sy);
+            total_x += sx;
+        }
+        CHECK(std::fabs((total_x + rx) - 400.0f * 0.37f) < 1e-2f,
+              "Organic wandering quantization conserves exact cumulative displacement");
+    }
+    std::cout << "[spray_body] Consecutive-shot threshold, instant release reset, and X-preserving Y snap\n";
+    {
+        SprayBodyMode sb;
+        // 100 ms per shot (600 RPM), threshold 4 shots:
+        // t=0 (shot 1), t=100 (shot 2), t=299 (shot 3) -> inactive; t=300 (shot 4) -> active.
+        CHECK(!sb.step(true, true, true, 1000.0, 100.0, 4), "Shot 1 stays on primary aim point");
+        CHECK(!sb.step(true, true, true, 1100.0, 100.0, 4), "Shot 2 stays on primary aim point");
+        CHECK(!sb.step(true, true, true, 1299.0, 100.0, 4), "Shot 3 stays on primary aim point");
+        CHECK(sb.step(true, true, true, 1300.0, 100.0, 4), "Shot 4 switches to body center");
+        CHECK(sb.step(true, true, true, 1750.0, 100.0, 4), "Continued spray remains on body center");
+        CHECK(!sb.step(true, true, false, 1751.0, 100.0, 4), "Releasing trigger immediately exits spray mode");
+        CHECK(!sb.step(true, true, true, 1752.0, 100.0, 4), "New burst restarts shot counter at 1");
+        CHECK(sb.step(true, true, true, 2052.0, 100.0, 4), "New burst re-activates at shot 4");
+        CHECK(!sb.step(true, false, true, 2053.0, 100.0, 4), "Disarmed/passthrough immediately clears spray mode");
+        CHECK(!sb.step(false, true, true, 2500.0, 100.0, 4), "Disabled mode never activates");
+        // Vertical aim-point reset snaps fy to body center (>100px jump) while preserving horizontal velocity fvx.
+        g_counts.clear();
+        EstimatorState st;
+        auto t0 = std::chrono::steady_clock::now();
+        for (int i = 0; i < 20; ++i) {
+            estimator_step(st, shift_ms(t0, i * 5.0), true, 0.4f * (i * 5.0f), -40.0f, 35.0f, 3.0f);
+        }
+        const float vx_before = st.fvx;
+        estimator_step(st, shift_ms(t0, 20 * 5.0), true, 0.4f * (20 * 5.0f), 85.0f, 35.0f, 3.0f,
+                       false, false, nullptr, {}, false, 0, false, true);
+        CHECK(vx_before > 0.1f && std::fabs(st.fvx - vx_before) < 0.05f,
+              "Vertical aim-point switch preserves horizontal velocity without tripping jump gate");
+        CHECK(std::fabs(st.fy - 85.0f) < 1e-3f && std::fabs(st.fvy) < 1e-5f,
+              "Vertical aim-point switch snaps fy cleanly to body center with zero vertical velocity spike");
     }
     std::cout << (g_fail ? "FAILED\n" : "ALL PASS\n");
     return g_fail ? 1 : 0;

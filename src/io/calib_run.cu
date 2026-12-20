@@ -82,8 +82,10 @@ int cal_hist_frames(CalMode m, int cam_fps) {
 // ========================= [2] 段窗口表与在线累计 =========================
 
 void CalWinTable::reset(CalMode m) {
+    const bool ads = ads_down();
     const std::vector<CalPlanSeg> p = cal_plan(m);
     std::lock_guard<std::mutex> lk(mtx_);
+    ads_ = ads;
     segs_.clear();
     segs_.reserve(p.size());
     for (const auto& s : p) {
@@ -111,10 +113,15 @@ void CalWinTable::mark_skipped(int i) {
 void CalWinTable::clear() {
     std::lock_guard<std::mutex> lk(mtx_);
     segs_.clear();
+    ads_ = false;
 }
 std::vector<CalSegWin> CalWinTable::snapshot() const {
     std::lock_guard<std::mutex> lk(mtx_);
     return segs_;
+}
+bool CalWinTable::ads() const {
+    std::lock_guard<std::mutex> lk(mtx_);
+    return ads_;
 }
 size_t CalWinTable::size() const {
     std::lock_guard<std::mutex> lk(mtx_);
@@ -291,8 +298,9 @@ SegOut measure_seg(const std::deque<CalibSample>& hist, int slot, const CalSegWi
 } // namespace
 
 CalResult cal_fit(CalMode mode, const std::deque<CalibSample>& hist,
-                  const std::vector<CalSegWin>& plan) {
+                  const std::vector<CalSegWin>& plan, bool ads) {
     CalResult r;
+    r.ads = ads;
     if (plan.empty()) { r.err = "无激励计划 (状态机未跑完)"; return r; }
     if (hist.size() < 2) { r.err = "标定期无样本 (采集线程未出样本)"; return r; }
     const double frame = frame_of(hist);
@@ -315,8 +323,9 @@ CalResult cal_fit(CalMode mode, const std::deque<CalibSample>& hist,
         r.sigma[a] = 1.4826f * median_abs(nz);
     }
 
-    // ---- [2] 逐段: 屏速 (尾迹的除数) 与三个读数 ----
-    std::vector<float> tail[2], onset[2], stop[2];
+    // ---- [2] 逐段: 屏速 (尾迹的除数与 HID 灵敏度估算) 与三个读数 ----
+    std::vector<float> tail[2], onset[2], stop[2], ppc[2];
+    int ppc_pos[2] = {0, 0}, ppc_neg[2] = {0, 0};
     const double floor_px = (double)calib_edge_floor_px();
     for (size_t k = 0; k < plan.size() && k < (size_t)CAL_SEGS_MAX; ++k) {
         const CalSegWin& sg = plan[k];
@@ -332,7 +341,14 @@ CalResult cal_fit(CalMode mode, const std::deque<CalibSample>& hist,
         d.spread = o.spread; d.spread_max = o.spread_max; d.raw_med = o.raw_med;
         d.l_onset = o.l_onset;
         d.travel_end = o.t_last;
-        if (o.ok) ++r.n_seg_ok;
+        if (o.ok) {
+            ++r.n_seg_ok;
+            if (mode == CAL_MODE_HID && sg.amp > 1e-6f && o.v > 0.0f) {
+                ppc[sg.axis].push_back(o.v / (1000.0f * sg.amp));
+                if (sg.dir > 0) ++ppc_pos[sg.axis];
+                else ++ppc_neg[sg.axis];
+            }
+        }
         if (d.l_onset >= 0) onset[sg.axis].push_back(d.l_onset);
 
         // ---- [3] 该段后的停顿: 尾迹读数 (需要本段实测屏速 v) 与停止沿读数 ----
@@ -390,8 +406,19 @@ CalResult cal_fit(CalMode mode, const std::deque<CalibSample>& hist,
     r.l_tail = st_tail.med; r.l_tail_mad = st_tail.mad; r.l_tail_n = st_tail.n;
     r.l_stop = st_stop.med; r.l_stop_mad = st_stop.mad; r.l_stop_n = st_stop.n;
     r.l_onset = st_on.med;  r.l_onset_mad = st_on.mad;  r.l_onset_n = st_on.n;
-    for (int a = 0; a < 2; ++a)
+    for (int a = 0; a < 2; ++a) {
         if (!tail[a].empty()) { r.l_axis[a] = median_of(tail[a]); r.l_axis_n[a] = (int)tail[a].size(); }
+        // HID 逐轴灵敏度: 要求覆盖正反两向且段间相对离散 (MAD/中位) ≤ 15%,
+        // 避免单向顶俯仰上限或撞墙时输出偏置值。
+        if (mode == CAL_MODE_HID && ppc_pos[a] >= 1 && ppc_neg[a] >= 1) {
+            const Stat sp = stat_of(ppc[a], 0.0);
+            if (sp.med > 1e-4f && sp.mad <= 0.15f * sp.med) {
+                r.px_per_count[a] = sp.med;
+                r.px_per_count_mad[a] = sp.mad;
+                r.px_per_count_n[a] = sp.n;
+            }
+        }
+    }
 
     const float disp_lim = (float)(CAL_DISP_FRAMES * frame);
     auto family_usable = [&](const Stat& s) {
@@ -503,13 +530,16 @@ void cal_print_diag(CalMode mode, const CalResult& r, size_t hist_n) {
                "→ 回写取全轮中位 (逐轴差异由尾迹族散度门兜住)\n",
                r.l_axis_n[0], (double)r.l_axis[0], r.l_axis_n[1], (double)r.l_axis[1],
                (r.l_axis_n[0] && r.l_axis_n[1]) ? "" : " (只一轴出读数)");
+    if (mode == CAL_MODE_HID && (r.px_per_count_n[0] > 0 || r.px_per_count_n[1] > 0))
+        printf("[标定] 逐轴灵敏度 (%s): X %.4f±%.4f px/count (%d段) | Y %.4f±%.4f px/count (%d段)\n",
+               r.ads ? "开镜 ADS" : "普通视角",
+               (double)r.px_per_count[0], (double)r.px_per_count_mad[0], r.px_per_count_n[0],
+               (double)r.px_per_count[1], (double)r.px_per_count_mad[1], r.px_per_count_n[1]);
     if (r.err[0]) printf("[标定] 无法测量: %s (样本 %zu)\n", r.err, hist_n);
     else if (r.used_edges)
-        printf("[标定] L=%.1f ms (尾迹族不可用, 取停止沿族中位) — 只标延迟; 速度不回写 "
-               "(手感走 spdx/spdy)\n", (double)r.l_est);
+        printf("[标定] L=%.1f ms (尾迹族不可用, 取停止沿族中位)\n", (double)r.l_est);
     else
-        printf("[标定] L=%.1f ms (尾迹族中位; 三读数见上) — 只标延迟; 速度不回写 "
-               "(手感走 spdx/spdy)\n", (double)r.l_est);
+        printf("[标定] L=%.1f ms (尾迹族中位; 三读数见上)\n", (double)r.l_est);
     fflush(stdout);
 }
 
@@ -644,8 +674,8 @@ CalStep cal_step(CalMode mode, uint16_t btns, int cam_fps,
         if ((btns & mask) == mask) ++s.hold; else s.hold = 0;
         if (req || s.hold >= CALIB_TRIGGER_TICKS) {
             s.hold = 0;
-            printf("[标定] 触发 (%s): %s, 段间停顿 %dms, 到位即停; 只标延迟; 触发后计划 ≤%.1fs "
-                   "(触发前那 %ds 长按不计; 整轮历史上限 ≤%.1fs) — 请双手离开控制器\n",
+            printf("[标定] 触发 (%s): %s, 段间停顿 %dms, 到位即停; 触发后计划 ≤%.1fs "
+                   "(触发前那 %ds 长按不计; 整轮历史上限 ≤%.1fs) — 请双手离开控制器（标定开镜灵敏度请保持按住右键）\n",
                    mode == CAL_MODE_PAD ? "手柄 L3+R3 / webui" : "鼠标双侧键",
                    mode == CAL_MODE_PAD ? "水平轴分级激励 (摇杆偏转)"
                                         : "X/Y 两轴速率激励 (鼠标 counts)",

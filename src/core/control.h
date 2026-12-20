@@ -9,12 +9,27 @@
 
 #pragma once
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 
 // ========================= 跟踪滤波器 (Smith 预测器, dt 归一) =========================
 const float PRED_ALPHA0   = 0.50f;                   // 位置增益 @120fps; 实际 α=ALPHA0·dt/DT0 (帧率无关)
 const float PRED_BETA0    = 0.03f;                   // 速度增益 @120fps; 实际 β=BETA0·dt/DT0 (0.03 = 失配带边缘余量)
+const float PRED_FAST_TAU_MS   = 14.0f;              // 同向创新短时窗 EMA (14ms ≈ 240fps 3.4帧, 滤掉交替框抖且快速响应起跑)
+const float PRED_FAST_SIGMA    = 1.4f;               // 触发高速速度增益的最小同向创新倍数 (低于此值严格保持基线 β)
+const float PRED_FAST_FLOOR_PX = 1.5f;               // 远距小目标像素抖动地板 (px), 防止低噪声静止靶误加速
+const float PRED_FAST_BETA_MAX = 4.0f;               // 采集卡模式高速横移时的最大 X 轴 β 倍率 (仅 X 轴无 α 放大, 30–42ms 失配带全稳)
+const float PRED_LOOKAHEAD_MS  = 0.0f;               // 战术急停射击关闭额外盲目前瞻, 避免敌人急停/变向时向空气多推
+const float PRED_LOOKAHEAD_BOX_CAP = 0.45f;          // 额外前瞻限幅 = 目标框宽的 45%
 const float PRED_L_COMP   = 1.10f;                   // Smith 过补偿系数 (>1 帮欠补偿侧 L真>L̂, 危险方向)
+
+inline float bounded_lookahead(float velocity_px_per_ms, float box_width_px, bool trusted) {
+    if (!trusted || !std::isfinite(velocity_px_per_ms) || !std::isfinite(box_width_px) || box_width_px <= 0.0f)
+        return 0.0f;
+    const float cap = PRED_LOOKAHEAD_BOX_CAP * box_width_px;
+    return std::clamp(velocity_px_per_ms * PRED_LOOKAHEAD_MS, -cap, cap);
+}
 const float PRED_DT0      = 1000.0f / 120.0f;        // 增益归一参考帧周期
 const float TRACK_JUMP_GATE = 100.0f;                // 创新超此值 → 重置滤波器
 const float TARGET_STALE_MS = 200.0f;                // 目标超时 → 暂停自瞄

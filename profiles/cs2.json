@@ -106,7 +106,9 @@
     "observe_only": false,
     "burst_wait_ms": 200,
     "min_confidence": 0.5,
-    "confirm_frames": 1
+    "confirm_frames": 1,
+    "crouch_before_fire": true,
+    "crouch_lead_ms": 80
   },
   "control": {
     "response_scale": 0.9,

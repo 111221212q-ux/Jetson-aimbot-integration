@@ -38,6 +38,7 @@
 #include "core/target_lock.h"
 #include "core/jpeg_roi.h"
 #include "io/jpeg_reader.h"
+#include "io/obs_reader.h"
 #include "io/pc_reader.h"
 #include "io/reticle.h"
 #include "io/trt_graph.h"
@@ -53,6 +54,7 @@ void ai_thread(std::string model_path, int target_cls,
                int cooldown_ms, int jpeg_quality, CaptureOptions options) {
     const int cam_w=options.source_width, cam_h=options.source_height;
     const bool pc_input=options.source=="pc";
+    const bool obs_input=options.source=="obs";
     const bool apex_pc=pc_input&&options.pc_game_code==3;
     const bool apex_calibrated_geometry=apex_pc&&cam_w==416&&cam_h==416&&options.pc_crop_size==932&&
         options.pc_desktop_width==2560&&options.pc_desktop_height==1440;
@@ -116,8 +118,8 @@ void ai_thread(std::string model_path, int target_cls,
        ih!=iw||cam_w!=iw||cam_h!=ih||letterbox||!options.video.empty())){
         fail("PC capture geometry must match the square model input");return;
     }
-    int cap_w=pc_input?cam_w:letterbox?cam_w:std::max(CAP_SIZE,iw), cap_h=pc_input?cam_h:letterbox?cam_h:std::max(CAP_SIZE,ih);
-    if (iw<=0||ih<=0||cap_w>cam_w||cap_h>cam_h) { fail("Unsupported model input geometry"); return; }
+    int cap_w=(pc_input||obs_input)?iw:letterbox?cam_w:std::max(CAP_SIZE,iw), cap_h=(pc_input||obs_input)?ih:letterbox?cam_h:std::max(CAP_SIZE,ih);
+    if (iw<=0||ih<=0||(!obs_input&&(cap_w>cam_w||cap_h>cam_h))) { fail("Unsupported model input geometry"); return; }
     float cx0=cap_w/2.0f, cy0=cap_h/2.0f;
 
     auto out_dims=ctx->getTensorShape(out_name.c_str());
@@ -151,6 +153,8 @@ void ai_thread(std::string model_path, int target_cls,
     for(int c:options.ads_classes)if(c<0||c>=nclass||std::find(options.classes.begin(),options.classes.end(),c)==options.classes.end()){
         fail("ADS-only classes must belong to the target set");return;
     }
+    for(int c:options.spray_body_classes)if(c<0||c>=nclass){fail("Spray body class is outside model labels");return;}
+    for(int c:options.spray_head_classes)if(c<0||c>=nclass){fail("Spray head class is outside model labels");return;}
     if(!options.tracking_lead.classes_fit(nclass)){
         fail("Tracking lead classes are outside model labels");return;
     }
@@ -218,12 +222,22 @@ void ai_thread(std::string model_path, int target_cls,
     bool graph_is_nv12=false,reticle_graph_is_nv12=false;
 
     int crop_x=(cam_w-cap_w)/2, crop_y=(cam_h-cap_h)/2;
+    const std::string fps_caps=(cam_fps>1)
+        ? (",framerate=(fraction)["+std::to_string(cam_fps-1)+"/1,"+std::to_string(cam_fps+1)+"/1]")
+        : (",framerate="+std::to_string(cam_fps)+"/1");
     std::string base="v4l2src device="+cam_dev+" ! video/x-raw,format=NV12,width="
-        +std::to_string(cam_w)+",height="+std::to_string(cam_h)+",framerate="
-        +std::to_string(cam_fps)+"/1 ! ";
+        +std::to_string(cam_w)+",height="+std::to_string(cam_h)+fps_caps+" ! ";
     std::string full_pipe=base+"nvvidconv ! video/x-raw,format=BGRx ! videoconvert "
         "! video/x-raw,format=BGR ! appsink drop=true max-buffers=1 sync=false";
-    std::string crop_pipe=base+"nvvidconv left="+std::to_string(crop_x)
+    std::string crop_lowlat_pipe=base+"queue max-size-buffers=1 leaky=downstream ! nvvidconv output-buffers=1 left="+std::to_string(crop_x)
+        +" right="+std::to_string(crop_x+cap_w)+" top="+std::to_string(crop_y)
+        +" bottom="+std::to_string(crop_y+cap_h)+" ! video/x-raw,width="+std::to_string(cap_w)
+        +",height="+std::to_string(cap_h)+",format=NV12 ! appsink drop=true max-buffers=1 sync=false";
+    std::string crop_pipe=base+"queue max-size-buffers=1 leaky=downstream ! nvvidconv output-buffers=2 left="+std::to_string(crop_x)
+        +" right="+std::to_string(crop_x+cap_w)+" top="+std::to_string(crop_y)
+        +" bottom="+std::to_string(crop_y+cap_h)+" ! video/x-raw,width="+std::to_string(cap_w)
+        +",height="+std::to_string(cap_h)+",format=NV12 ! appsink drop=true max-buffers=1 sync=false";
+    std::string crop_bgr_pipe=base+"nvvidconv output-buffers=2 left="+std::to_string(crop_x)
         +" right="+std::to_string(crop_x+cap_w)+" top="+std::to_string(crop_y)
         +" bottom="+std::to_string(crop_y+cap_h)+" ! video/x-raw,width="+std::to_string(cap_w)
         +",height="+std::to_string(cap_h)+",format=BGRx ! videoconvert "
@@ -231,11 +245,12 @@ void ai_thread(std::string model_path, int target_cls,
 
     cv::VideoCapture cap;
     JpegRoiReader jpeg_source(global_running,TARGET_STALE_MS);
+    ObsUdpReader obs_source(global_running,TARGET_STALE_MS);
     PcFrameReader pc_source(global_running,g_pc_source_epoch,options.pc_max_age_ms,
                             "192.168.55.100",uint32_t(options.pc_game_code));
-    bool jpeg_roi=!pc_input&&options.mjpeg_roi&&options.format=="MJPG"&&!letterbox&&!preview&&
+    bool jpeg_roi=!pc_input&&!obs_input&&options.mjpeg_roi&&options.format=="MJPG"&&!letterbox&&!preview&&
                   !collecting_enabled&&options.video.empty();
-    bool full_frames=letterbox||preview||options.format!="NV12"||!options.video.empty();
+    bool full_frames=!obs_input&&(letterbox||preview||options.format!="NV12"||!options.video.empty());
     std::string mjpeg_full_pipe;
     if(pc_input){
         full_frames=false;
@@ -246,32 +261,74 @@ void ai_thread(std::string model_path, int target_cls,
         }
         std::cout<<"[PC INPUT] "<<options.pc_crop_size<<" to "<<cam_w<<" BGR; clock-synced latest frame only\n";
     }
+    else if(obs_input){
+        full_frames=false;
+        if(!obs_source.open(options.obs_bind,options.obs_port,iw,ih,options.obs_codec)){
+            fail("Cannot start OBS UDP receiver");return;
+        }
+        std::cout<<"[OBS INPUT] listening udp://"<<options.obs_bind<<":"<<options.obs_port
+                 <<" ("<<options.obs_codec<<", "<<iw<<"x"<<ih<<" NVDEC NV12)\n";
+    }
     else if (!options.video.empty()) cap.open(options.video,cv::CAP_FFMPEG);
     else if (options.format=="MJPG"||options.format=="YUY2") {
         std::string pipe="v4l2src device="+cam_dev+" ! ";
         pipe+=options.format=="MJPG"?"image/jpeg":"video/x-raw,format=YUY2";
-        pipe+=",width="+std::to_string(cam_w)+",height="+std::to_string(cam_h)+",framerate="+std::to_string(cam_fps)+"/1 ! ";
+        pipe+=",width="+std::to_string(cam_w)+",height="+std::to_string(cam_h)+fps_caps+" ! ";
         if (options.format=="MJPG") pipe+="jpegdec ! ";
         pipe+="videoconvert ! video/x-raw,format=BGR ! appsink drop=true max-buffers=1 sync=false";
         mjpeg_full_pipe=pipe;
         if(jpeg_roi){
             std::string compressed="v4l2src device="+cam_dev+" ! image/jpeg,width="+
-                std::to_string(cam_w)+",height="+std::to_string(cam_h)+",framerate="+
-                std::to_string(cam_fps)+"/1 ! appsink drop=true max-buffers=1 sync=false";
+                std::to_string(cam_w)+",height="+std::to_string(cam_h)+fps_caps+
+                " ! appsink drop=true max-buffers=1 sync=false";
             if(jpeg_source.open(compressed,cam_w,cam_h,cv::Rect(crop_x,crop_y,cap_w,cap_h))){
                 full_frames=false;std::cout<<"[JPEG] asynchronous native-pixel ROI decode; latest frame only\n";}
             else{jpeg_roi=false;cap.open(pipe,cv::CAP_GSTREAMER);}
+        }else if(options.format=="MJPG"&&!letterbox&&!preview&&!collecting_enabled&&options.video.empty()){
+            std::string hw_nv12_lowlat_pipe="v4l2src device="+cam_dev+" ! image/jpeg,width="+
+                std::to_string(cam_w)+",height="+std::to_string(cam_h)+fps_caps+
+                " ! queue max-size-buffers=1 leaky=downstream ! jpegparse ! nvv4l2decoder mjpeg=1 disable-dpb=true enable-full-frame=true enable-max-performance=1 num-extra-surfaces=0 ! nvvidconv output-buffers=1 left="+
+                std::to_string(crop_x)+" right="+std::to_string(crop_x+cap_w)+" top="+
+                std::to_string(crop_y)+" bottom="+std::to_string(crop_y+cap_h)+
+                " ! video/x-raw,width="+std::to_string(cap_w)+",height="+std::to_string(cap_h)+
+                ",format=NV12 ! appsink drop=true max-buffers=1 sync=false";
+            std::string hw_nv12_pipe="v4l2src device="+cam_dev+" ! image/jpeg,width="+
+                std::to_string(cam_w)+",height="+std::to_string(cam_h)+fps_caps+
+                " ! queue max-size-buffers=1 leaky=downstream ! jpegparse ! nvv4l2decoder mjpeg=1 disable-dpb=true enable-full-frame=true enable-max-performance=1 num-extra-surfaces=0 ! nvvidconv output-buffers=2 left="+
+                std::to_string(crop_x)+" right="+std::to_string(crop_x+cap_w)+" top="+
+                std::to_string(crop_y)+" bottom="+std::to_string(crop_y+cap_h)+
+                " ! video/x-raw,width="+std::to_string(cap_w)+",height="+std::to_string(cap_h)+
+                ",format=NV12 ! appsink drop=true max-buffers=1 sync=false";
+            std::string hw_bgr_pipe="v4l2src device="+cam_dev+" ! image/jpeg,width="+
+                std::to_string(cam_w)+",height="+std::to_string(cam_h)+fps_caps+
+                " ! jpegparse ! nvv4l2decoder mjpeg=1 disable-dpb=true enable-full-frame=true enable-max-performance=1 num-extra-surfaces=0 ! nvvidconv output-buffers=2 left="+
+                std::to_string(crop_x)+" right="+std::to_string(crop_x+cap_w)+" top="+
+                std::to_string(crop_y)+" bottom="+std::to_string(crop_y+cap_h)+
+                " ! video/x-raw,width="+std::to_string(cap_w)+",height="+std::to_string(cap_h)+
+                ",format=BGRx ! videoconvert ! video/x-raw,format=BGR ! appsink drop=true max-buffers=1 sync=false";
+            if(cap.open(hw_nv12_lowlat_pipe,cv::CAP_GSTREAMER)){
+                full_frames=false;std::cout<<"[JPEG] low-latency hardware NVDEC + nvvidconv zero-copy NV12 ROI crop\n";
+            }else if(cap.open(hw_nv12_pipe,cv::CAP_GSTREAMER)){
+                full_frames=false;std::cout<<"[JPEG] hardware NVDEC + nvvidconv zero-copy NV12 ROI crop\n";
+            }else if(cap.open(hw_bgr_pipe,cv::CAP_GSTREAMER)){
+                full_frames=false;std::cout<<"[JPEG] hardware NVDEC + nvvidconv BGR ROI crop\n";
+            }else{cap.open(pipe,cv::CAP_GSTREAMER);}
         }else cap.open(pipe,cv::CAP_GSTREAMER);
-    } else cap.open(full_frames?full_pipe:crop_pipe, cv::CAP_GSTREAMER);
-    if (!pc_input&&!jpeg_roi&&!cap.isOpened()) { fail("Cannot open capture source"); return; }
+    } else if(!full_frames){
+        if(!cap.open(crop_lowlat_pipe,cv::CAP_GSTREAMER)&&!cap.open(crop_pipe,cv::CAP_GSTREAMER))cap.open(crop_bgr_pipe,cv::CAP_GSTREAMER);
+    } else cap.open(full_pipe, cv::CAP_GSTREAMER);
+    if (!pc_input&&!obs_input&&!jpeg_roi&&!cap.isOpened()) { fail("Cannot open capture source"); return; }
     if (preview) cv::namedWindow("Aimbot",cv::WINDOW_AUTOSIZE);
-    const std::string source_name=pc_input?"PC "+std::to_string(options.pc_crop_size)+"→"+std::to_string(cam_w):cam_dev;
+    const std::string source_name=pc_input?"PC "+std::to_string(options.pc_crop_size)+"→"+std::to_string(cam_w):
+        obs_input?"OBS udp://"+options.obs_bind+":"+std::to_string(options.obs_port):cam_dev;
     std::cout<<"✅ AI 线程已启动 ("<<cam_fps<<" fps, "<<source_name<<")\n";
 
     EstimatorState est;
     TargetLock target_lock;
     bool previous_ads=ads_down();
     bool previous_hip_continuous=false;
+    bool previous_spray_body=false;
+    bool previous_spray_has_body=false;
     LedgerPxScale previous_scale=own_motion_scale();
 
     // 标定采样状态: l_est 是运行态里唯一的标定量 (回写只有延迟), 拟合在
@@ -303,6 +360,7 @@ void ai_thread(std::string model_path, int target_cls,
     const int lb_x=(iw-lb_w)/2,lb_y=(ih-lb_h)/2;
     cv::Mat model_image;
     uint64_t previous_source_epoch=0;
+    uint64_t previous_obs_epoch=0;
     uint64_t previous_ballistic_selection=0;
     int64_t previous_capture_us=0;
     auto invalidate_source=[&]{
@@ -312,9 +370,13 @@ void ai_thread(std::string model_path, int target_cls,
     auto pipeline_at=std::chrono::steady_clock::now();
     uint64_t reported_input=0,reported_inferences=0,completed_inferences=0;
     uint64_t supported_head_gaps=0;
+    uint64_t blank_frames_window=0,blank_streak=0;
+    bool blank_reported=false;
+    int blank_luma_sample=0;
+    auto blank_started_at=std::chrono::steady_clock::now();
     std::vector<double> processing_samples,source_age_samples;
     std::deque<double> normal_proc_ring;
-    auto write_calib_profile=[&](const CalResult& cr,double proc_p50)->bool{
+    auto write_calib_profile=[&](const CalResult& cr,double proc_p50,int spd_x,int spd_y)->bool{
         if(options.calib_profile.empty())return false;
         const size_t slash=options.calib_profile.rfind('/');
         if(slash==std::string::npos)return false;
@@ -340,6 +402,13 @@ void ai_thread(std::string model_path, int target_cls,
             args.push_back("--x-ms");args.push_back(fmt(cr.l_axis[0],2));
             args.push_back("--y-ms");args.push_back(fmt(cr.l_axis[1],2));
         }
+        if(spd_x>0||spd_y>0){
+            args.push_back("--speed-mode");args.push_back(cr.ads?"ads":"hip");
+            if(spd_x>0){args.push_back("--speed-x");args.push_back(std::to_string(spd_x));}
+            if(spd_y>0){args.push_back("--speed-y");args.push_back(std::to_string(spd_y));}
+            if(cr.px_per_count_n[0]>0){args.push_back("--px-per-count-x");args.push_back(fmt(cr.px_per_count[0],4));}
+            if(cr.px_per_count_n[1]>0){args.push_back("--px-per-count-y");args.push_back(fmt(cr.px_per_count[1],4));}
+        }
         std::vector<char*> cargv;cargv.reserve(args.size()+1);
         for(auto& s:args)cargv.push_back(s.data());
         cargv.push_back(nullptr);
@@ -355,27 +424,29 @@ void ai_thread(std::string model_path, int target_cls,
         double seconds=std::chrono::duration<double>(stamp-pipeline_at).count();
         // Match the console's existing two-second resource sampling interval.
         if(seconds<2)return;
-        uint64_t input_count=pc_input?pc_source.received():uint64_t(total_frames);
+        uint64_t input_count=pc_input?pc_source.received():obs_input?obs_source.received():uint64_t(total_frames);
         auto quantile=[](std::vector<double> values,double q){
             if(values.empty())return 0.0;std::sort(values.begin(),values.end());
             return values[size_t(q*(values.size()-1))];
         };
         std::ostringstream out;
         out<<"[PIPELINE] {\"pid\":"<<getpid()<<",\"source\":"<<std::quoted(options.source)
-           <<",\"connected\":"<<((pc_input?pc_source.connected():cap.isOpened())?"true":"false")
+           <<",\"connected\":"<<((pc_input?pc_source.connected():obs_input?obs_source.connected():cap.isOpened())?"true":"false")
            <<",\"input_fps\":"<<(input_count-reported_input)/seconds
            <<",\"inference_fps\":"<<(completed_inferences-reported_inferences)/seconds
            <<",\"processing_ms_p50\":"<<quantile(processing_samples,.5)
            <<",\"processing_ms_p95\":"<<quantile(processing_samples,.95)
            <<",\"source_age_ms_p50\":"<<quantile(source_age_samples,.5)
            <<",\"source_age_ms_p95\":"<<quantile(source_age_samples,.95)
-           <<",\"received\":"<<pc_source.received()<<",\"latest_drops\":"<<pc_source.dropped()
+           <<",\"received\":"<<(obs_input?obs_source.received():pc_source.received())
+           <<",\"latest_drops\":"<<(obs_input?obs_source.dropped():pc_source.dropped())
            <<",\"expired\":"<<pc_source.expired()<<",\"crc_errors\":"<<pc_source.crc_errors()
-           <<",\"input_size\":"<<iw<<",\"native_roi_size\":"<<(pc_input?options.pc_crop_size:cap_w)
-           <<",\"source_epoch\":"<<(pc_input?g_pc_source_epoch.load():0)
+           <<",\"input_size\":"<<iw<<",\"native_roi_size\":"<<(pc_input?options.pc_crop_size:(obs_input&&options.obs_crop_size>0?options.obs_crop_size:cap_w))
+           <<",\"source_epoch\":"<<(pc_input?g_pc_source_epoch.load():obs_input?previous_obs_epoch:0)
            <<",\"max_frame_age_ms\":"<<(pc_input?options.pc_max_age_ms:0)
            <<",\"cuda_graph\":"<<(inference_graph.active()?"true":"false");
         if(head_gap_support)out<<",\"supported_head_gaps\":"<<supported_head_gaps;
+        if(blank_frames_window>0)out<<",\"blank_frames\":"<<blank_frames_window;
         if(options.tracking_lead.configured()){
             out<<",\"tracking_lead_enabled\":"<<(options.tracking_lead.enabled()?"true":"false");
             std::lock_guard<std::mutex> lock(g_target.mtx);
@@ -394,6 +465,7 @@ void ai_thread(std::string model_path, int target_cls,
         out<<'}';
         std::cout<<out.str()<<"\n";
         processing_samples.clear();source_age_samples.clear();
+        blank_frames_window=0;
         pipeline_at=stamp;reported_input=input_count;reported_inferences=completed_inferences;
     };
 
@@ -408,12 +480,14 @@ void ai_thread(std::string model_path, int target_cls,
         ballistic_body_needed=frame_ads&&ballistic.body_px>0;
         double roi_decode_ms=0,roi_queue_ms=0;
         PcFrameMeta pc_meta;SourceStamp frame_source;bool source_reseed=false;
+        uint64_t obs_epoch=0;
         bool received=pc_input?pc_source.read(frame,pc_meta):
-            (jpeg_roi?jpeg_source.read(frame,roi_decode_ms,roi_queue_ms):cap.read(frame));
+            (obs_input?obs_source.read(frame,obs_epoch):
+            (jpeg_roi?jpeg_source.read(frame,roi_decode_ms,roi_queue_ms):cap.read(frame)));
         if (!received) {
-            if(pc_input){
-                // The control tick independently checks the source's epoch/deadline.
+            if(pc_input||obs_input){
                 // A missing sender never tears down physical mouse passthrough.
+                if(obs_input&&!obs_source.connected())invalidate_source();
                 continue;
             }
             if(jpeg_roi&&jpeg_source.failed()){
@@ -437,10 +511,17 @@ void ai_thread(std::string model_path, int target_cls,
             previous_source_epoch=frame_source.epoch;
             frame_source.period_ms=previous_capture_us>0?
                 std::clamp(float(pc_meta.capture_us-previous_capture_us)/1000,1.0f,100.0f):1000.0f/cam_fps;
+        } else if(obs_input) {
+            source_reseed=obs_epoch!=previous_obs_epoch;
+            if(source_reseed){
+                est=EstimatorState{};target_lock=TargetLock{};
+                previous_obs_epoch=obs_epoch;
+            }
         }
         const auto processing_start=std::chrono::steady_clock::now();
         ++total_frames;
-        const bool frame_nv12=pc_input&&!letterbox&&!need_crop&&frame.type()==CV_8UC1&&frame.cols==cap_w&&frame.rows==(cap_h*3/2);
+        const bool frame_nv12=!letterbox&&!full_frames&&frame.type()==CV_8UC1&&frame.cols==cap_w&&frame.rows==(cap_h*3/2)&&
+            ((m_off_x&1)==0)&&((m_off_y&1)==0)&&((iw&1)==0)&&((ih&1)==0);
         if (!frame_nv12&&(frame.cols!=(full_frames?cam_w:cap_w)||frame.rows!=(full_frames?cam_h:cap_h))) {
             fail("Capture geometry differs from configured source dimensions"); break;
         }
@@ -455,6 +536,39 @@ void ai_thread(std::string model_path, int target_cls,
                             <<cam_fps<<")\n"; fps_cnt=0; fps_t0=fps_now; }
 
         cap_img=(full_frames&&!letterbox)?frame(cv::Rect(crop_x,crop_y,cap_w,cap_h)):frame;
+
+        if(!pc_input&&options.video.empty()&&cap_w>=16&&cap_h>=16){
+            uint8_t lo=255,hi=0;
+            const int ch=frame_nv12?1:cap_img.channels();
+            if(ch==1||ch==3){
+                for(int gy=1;gy<=4;++gy){
+                    const uint8_t* row=cap_img.ptr<uint8_t>((cap_h*gy)/5);
+                    for(int gx=1;gx<=4;++gx){
+                        const int x=(cap_w*gx)/5;
+                        const uint8_t v=ch==1?row[x]:std::max({row[x*3],row[x*3+1],row[x*3+2]});
+                        if(v<lo)lo=v;
+                        if(v>hi)hi=v;
+                    }
+                }
+                const bool is_blank=(hi<=18&&lo==hi);
+                if(is_blank){
+                    ++blank_frames_window;
+                    if(blank_streak==0){blank_started_at=processing_start;blank_luma_sample=hi;}
+                    ++blank_streak;
+                    if(!blank_reported&&blank_streak>=6){
+                        blank_reported=true;
+                        std::cout<<"[CAPTURE] blank/signal-lost started (frame="<<total_frames
+                                 <<", luma="<<blank_luma_sample<<")\n";
+                    }
+                }else{
+                    if(blank_reported){
+                        std::cout<<"[CAPTURE] signal recovered after "<<blank_streak<<" blank frames ("
+                                 <<int(std::round(elapsed_ms(processing_start,blank_started_at)))<<" ms)\n";
+                    }
+                    blank_streak=0;blank_reported=false;
+                }
+            }
+        }
 
         // 标定期不跑预处理/推理/NMS: 标定既不需要检测也不需要注入, 省下的 GPU/CPU
         //   正好付相关的账。检测状态自然过期 (g_target 走 TARGET_STALE_MS 超时路径),
@@ -477,9 +591,22 @@ void ai_thread(std::string model_path, int target_cls,
         if (frame_nv12!=reticle_graph_is_nv12) { reticle_graph.reset(); reticle_graph_is_nv12=frame_nv12; }
         if (frame_nv12) {
             if (mapped_bgr) {
-                std::memcpy(h_bgr,cap_img.data,nv12_bytes);
+                if (cap_img.isContinuous() && cap_img.step==(size_t)cap_w) {
+                    std::memcpy(h_bgr,cap_img.data,nv12_bytes);
+                } else {
+                    auto* dst=static_cast<uint8_t*>(h_bgr);
+                    for (int r=0;r<cap_h*3/2;++r) std::memcpy(dst+r*(size_t)cap_w,cap_img.ptr(r),(size_t)cap_w);
+                }
             } else {
-                CHECK_CUDA(cudaMemcpyAsync(d_bgr,cap_img.data,nv12_bytes,cudaMemcpyHostToDevice,stream));
+                CHECK_CUDA(cudaMemcpy2DAsync(d_bgr,(size_t)cap_w,cap_img.data,cap_img.step,(size_t)cap_w,cap_h*3/2,cudaMemcpyHostToDevice,stream));
+            }
+            if (need_crop) {
+                const uint8_t* src_y=(const uint8_t*)d_bgr+(size_t)m_off_y*cap_w+m_off_x;
+                const uint8_t* src_uv=(const uint8_t*)d_bgr+(size_t)cap_w*cap_h+(size_t)(m_off_y/2)*cap_w+m_off_x;
+                uint8_t* dst_y=(uint8_t*)d_model_bgr;
+                uint8_t* dst_uv=(uint8_t*)d_model_bgr+(size_t)iw*ih;
+                CHECK_CUDA(cudaMemcpy2DAsync(dst_y,(size_t)iw,src_y,(size_t)cap_w,(size_t)iw,ih,cudaMemcpyDeviceToDevice,stream));
+                CHECK_CUDA(cudaMemcpy2DAsync(dst_uv,(size_t)iw,src_uv,(size_t)cap_w,(size_t)iw,ih/2,cudaMemcpyDeviceToDevice,stream));
             }
         } else if (letterbox) {
             model_image=cv::Mat(ih,iw,CV_8UC3,cv::Scalar(114,114,114));
@@ -526,7 +653,7 @@ void ai_thread(std::string model_path, int target_cls,
                 }
                 return reticle_model.enqueue_device(static_cast<const uint8_t*>(d_bgr),cap_w,cap_h,stream);
             };
-            const bool queued=pc_input?reticle_graph.run(stream,options.cuda_graph,enqueue_reticle):
+            const bool queued=(pc_input||frame_nv12)?reticle_graph.run(stream,options.cuda_graph,enqueue_reticle):
                                        reticle_model.enqueue(frame,stream);
             if(!queued){
                 std::cerr<<"[RETICLE] Inference unavailable; using the frame center\n";
@@ -627,11 +754,29 @@ void ai_thread(std::string model_path, int target_cls,
         std::vector<AimCandidate> candidates;
         std::vector<const Detection*> ballistic_boxes;
         const bool hip_continuous=g_hip_continuous.load();
+        const bool spray_body=options.spray_body_enabled&&g_spray_body_active.load(std::memory_order_relaxed);
+        auto is_spray_body=[&](int id){
+            return std::find(options.spray_body_classes.begin(),options.spray_body_classes.end(),id)!=options.spray_body_classes.end();
+        };
+        auto is_spray_head=[&](int id){
+            return std::find(options.spray_head_classes.begin(),options.spray_head_classes.end(),id)!=options.spray_head_classes.end();
+        };
+        bool spray_has_body=false;
+        if(!cal_collecting&&spray_body&&!options.spray_head_classes.empty()){
+            for(const auto& d:filtered){
+                if(d.w<=0||d.h<=0||!allowed(d.class_id)||(!ads_down()&&ads_only(d.class_id))||!meets_tracking_height(d))continue;
+                if(hip_continuous&&!enemy_class(d.class_id))continue;
+                if(is_spray_body(d.class_id)){spray_has_body=true;break;}
+            }
+        }
         if (!cal_collecting)
         for (auto& d:filtered) {
             if (d.w<=0||d.h<=0||!allowed(d.class_id)||(!ads_down()&&ads_only(d.class_id))||!meets_tracking_height(d)) continue;
             if (hip_continuous&&!enemy_class(d.class_id)) continue;
-            float ty=aim_point_y(d,offset(d.class_id,y_off_pct),pixel_shift(d.class_id)/source_per_wire,min_height(d.class_id)/source_per_wire);
+            if (spray_has_body&&is_spray_head(d.class_id)) continue;
+            const bool override_spray=spray_body&&is_spray_body(d.class_id);
+            float ty=override_spray?aim_point_y(d,options.spray_body_y_percent,0.0f,0.0f):
+                aim_point_y(d,offset(d.class_id,y_off_pct),pixel_shift(d.class_id)/source_per_wire,min_height(d.class_id)/source_per_wire);
             // Keep calibrated controller/threshold units while the model sees
             // every native pixel. FOV alone is explicitly a native-pixel radius.
             candidates.push_back({(d.cx-cx0)/control_pixel_scale,(d.cy-cy0)/control_pixel_scale,
@@ -644,9 +789,13 @@ void ai_thread(std::string model_path, int target_cls,
         auto camera=own_motion_ledger().at(shift_ms(now,-double(l_est*PRED_L_COMP)));
         auto scale=own_motion_scale();
         const bool ballistic_switch=ballistic_selection!=previous_ballistic_selection;
+        const bool spray_switch=spray_body!=previous_spray_body;
+        const bool spray_class_switch=spray_has_body!=previous_spray_has_body;
         if(scale.x!=previous_scale.x||scale.y!=previous_scale.y||frame_ads!=previous_ads||ballistic_switch||
-           hip_continuous!=previous_hip_continuous)target_lock=TargetLock{};
+           hip_continuous!=previous_hip_continuous||spray_class_switch)target_lock=TargetLock{};
         previous_hip_continuous=hip_continuous;
+        previous_spray_body=spray_body;
+        previous_spray_has_body=spray_has_body;
         previous_ads=frame_ads;
         previous_scale=scale;
         previous_ballistic_selection=ballistic_selection;
@@ -734,7 +883,7 @@ void ai_thread(std::string model_path, int target_cls,
             pc_meta.capture_us-apex_ads_capture_response_us:0;
         float dt=continued?0:estimator_step(est,now,found&&engaged,best_dx,best_dy,l_est,max_v,
             selection.reseed||source_reseed||ballistic_switch,ads_only(best_class),&fire,frame_source,
-            pc_ads_reversal,observed_x_us);
+            pc_ads_reversal,observed_x_us,!pc_input&&!obs_input,spray_switch&&!spray_class_switch);
         ++completed_inferences;
         const double proc_this_ms=elapsed_ms(std::chrono::steady_clock::now(),processing_start);
         processing_samples.push_back(proc_this_ms);
@@ -781,9 +930,8 @@ void ai_thread(std::string model_path, int target_cls,
         }
 
         if (g_calib_request.exchange(false)) {
-            // 拟合 (停顿 + 三读数; 账本不参与 — 测量完全来自屏幕位移), 诊断与回写
-            //   都在 io/calib_run.cu 里 (hid 与手柄两种通道同一份口径)
-            const CalResult cr=cal_fit(cal_mode,hist,g_cal_win.snapshot());
+            // 拟合 (停顿 + 三读数 + HID 逐轴灵敏度; 账本不参与 — 测量完全来自屏幕位移)
+            const CalResult cr=cal_fit(cal_mode,hist,g_cal_win.snapshot(),g_cal_win.ads());
             const int done=cal_done_code(cr);
             cal_print_diag(cal_mode,cr,hist.size());
             // 标定期采样率实测 (要求不假设 120fps: 读数分辨率 = ±dt/2, 段跨 = T/dt 帧 —
@@ -818,9 +966,29 @@ void ai_thread(std::string model_path, int target_cls,
                     else std::cerr<<"[标定] 回写失败\n"; }
                 l_est=float(safe_delay_ms);
                 { std::lock_guard<std::mutex> lock(g_target.mtx); g_target.l_est_ms=l_est; }
-                const bool written=write_calib_profile(cr,proc_p50);
-                printf("[CALIB_APPLIED] {\"pid\":%d,\"channel_ms\":%.1f,\"proc_ms\":%.2f,\"operating_ms\":%.1f,\"delay_ms\":%.1f,\"written\":%s}\n",
-                       (int)getpid(),(double)cr.l_est,proc_p50,operating_ms,safe_delay_ms,written?"true":"false");
+                int new_spd_x=0,new_spd_y=0;
+                if(cal_mode==CAL_MODE_HID){
+                    new_spd_x=cal_speed_from_ppc(cr.px_per_count[0],coordinate_scale);
+                    new_spd_y=cal_speed_from_ppc(cr.px_per_count[1],coordinate_scale);
+                    if(cr.ads){
+                        if(new_spd_x>0)g_ads_spd_x.store(new_spd_x);
+                        if(new_spd_y>0)g_ads_spd_y.store(new_spd_y);
+                    }else{
+                        if(new_spd_x>0)g_spd_x.store(new_spd_x);
+                        if(new_spd_y>0)g_spd_y.store(new_spd_y);
+                    }
+                    if(new_spd_x>0||new_spd_y>0){
+                        printf("[标定] 已应用%s灵敏度: X=%d Y=%d (坐标缩放 %.4f)\n",
+                               cr.ads?"开镜 ADS ":"普通视角 ",
+                               new_spd_x>0?new_spd_x:spd_axis(cr.ads,0),
+                               new_spd_y>0?new_spd_y:spd_axis(cr.ads,1),
+                               (double)coordinate_scale);
+                    }
+                }
+                const bool written=write_calib_profile(cr,proc_p50,new_spd_x,new_spd_y);
+                printf("[CALIB_APPLIED] {\"pid\":%d,\"channel_ms\":%.1f,\"proc_ms\":%.2f,\"operating_ms\":%.1f,\"delay_ms\":%.1f,\"speed_mode\":\"%s\",\"speed_x\":%d,\"speed_y\":%d,\"written\":%s}\n",
+                       (int)getpid(),(double)cr.l_est,proc_p50,operating_ms,safe_delay_ms,
+                       cr.ads?"ads":"hip",new_spd_x,new_spd_y,written?"true":"false");
                 fflush(stdout);
             } else std::cout<<"[标定] 失败, 未回写 (无编造的值)\n";
             g_calib_done=done;
@@ -914,7 +1082,7 @@ void ai_thread(std::string model_path, int target_cls,
         if (options.max_frames>0&&total_frames>=options.max_frames) { global_running=false; break; }
     }
 
-    pc_source.close();jpeg_source.close();cap.release();inference_graph.close();reticle_graph.close();
+    pc_source.close();obs_source.close();jpeg_source.close();cap.release();inference_graph.close();reticle_graph.close();
     printf("[DETECT_SUMMARY] frames=%ld detected_frames=%ld target_frames=%ld fps=%.2f\n",
            total_frames,detected_frames,target_frames,
            total_frames*1000.0/std::max(1.0,elapsed_ms(std::chrono::steady_clock::now(),t_start)));

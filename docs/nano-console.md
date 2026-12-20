@@ -20,6 +20,12 @@
 
 响应系数支持 0.01–3，积分上限和速度前馈支持 0–3。所有倍率可直接输入小数。「保存并应用」将参数用于当前游戏。
 
+USB 采集卡（`camera`）、电脑抓屏（`pc`）与 OBS 中心推流（`obs`）的观测延迟（`delay_ms`）、PID 控制参数（`control`）和 X/Y 灵敏度（`speed` / `ads_speed`）按画面来源分别存储在 `source_tuning` 的各自槽位中，顶层字段始终保存当前激活来源的参数。切换画面来源时自动归档原来源参数并恢复目标来源已保存的参数。
+
+选择「OBS 中心推流（UDP 硬解）」时，Nano 仅在私有 USB 网卡（`192.168.55.1`）监听所选 UDP 端口（默认 `18805`），通过 `tsdemux → h264parse/h265parse → nvv4l2decoder → nvvidconv` 零拷贝硬解为模型尺寸 NV12。未推流或停止推流时保留物理鼠标透传，重新推流自动重连并重置跟踪器。OBS 画布与输出分辨率设为与模型一致的中心尺寸（如 `416×416` 或 `640×640`），以自定义 FFmpeg MPEG-TS（NVENC H.264、无 B 帧、低延迟）推往 `udp://192.168.55.1:18805?pkt_size=1316`，推流后按双侧键自动标定该来源的延迟与 X/Y 灵敏度。
+
+游戏内长按双侧键 5 秒自动标定当前来源的观测延迟与普通视角 X/Y（`speed`）；按住右键并长按双侧键 5 秒（标定期间保持按住右键）自动标定观测延迟与开镜 X/Y（`ads_speed`）。X/Y 换算要求该轴正反两向均有有效激励段且段间相对散度 MAD ≤ 15%，通过后立即生效并只写回当前激活来源槽位，不覆盖另一来源。
+
 三角洲 HIDG 的总矫正速度在微辅助力度缩放前逐轴限制为 4000 参考像素/秒，对应 `--aim-output-limit 4000`。积分和目标关联使用 `-x 2000`。
 
 ## 中键切换不开镜持续追踪
@@ -44,6 +50,12 @@ CS2 的 `cs2-go-hh-yolo11s-640` 和 `cs2-yolo26s-640` 分别使用
 ## 微辅助瞄准
 
 四个游戏都可以在「跟踪与灵敏度」勾选「启用微辅助瞄准」，分别保存 0～100 的力度。50% 会将开镜和不开镜的横纵辅助位移乘以 0.5，100% 对应原力度，0% 时保留手动位移。微辅助默认关闭。标定、自动开火和压枪使用各自的设置。
+
+## 扫射自动切身体中心
+
+瓦洛兰特可在「识别与瞄点 → 扫射自动切身体中心」勾选启用，对应 `tracking.spray_body_enabled`、`tracking.spray_body_shots`（默认 `4`，范围 `1～100`）与 `tracking.spray_body_y_percent`（默认 `50`，范围 `0～100`）。
+
+开启且处于辅助运行状态时，持续开火（物理左键或已送出的自动开火）按当前激活武器射速周期（`60000 / RPM`，无武器卡时按 `100 ms`）累计连续开火枪数；达到阈值（默认第 4 枪起）时将身体瞄点切换至设定高度（默认 `50%` 身体框中心），切换时仅重置纵向滤波状态并保留横向速度估计与目标锁定。松开开火键、进入标定或切回纯透传时立即恢复原瞄点。
 
 ## 三角洲自动爆闪
 
@@ -77,14 +89,24 @@ SV98、M700、AWM 和 R93 武器卡提供独立的开镜等待。两项使用当
 
 ## 四游戏模型
 
-| 游戏 | 模型输入 / 类型 | 真实类别 / 默认选择 |
+| 游戏 | 控制台可选模型 | 真实类别 / 默认选择 |
 |---|---|---|
-| 三角洲 | 640，YOLOv8n；1024另存 | body/head；头优先，保留既有标定 |
-| CS/CS2 | 640，YOLOv8 | none/ct_body/ct_head/t_body/t_head；默认T头和身体，可在界面改CT |
-| APEX | YOLO26m 416 / 640、YOLO11s 640、YOLOv8n 640 | YOLO11s 仅选已确认的身体类 0。YOLO26m 默认选 body，YOLOv8n 默认选 enemy |
-| 瓦洛兰特 | YOLO26s 640 或 416，另有 YOLOv11s 640 备用 | YOLO26s 默认选 body。YOLOv11s 默认选 head/body，头部优先 |
+| 三角洲 | `delta-force-yolo26-416`、`delta-force-yolo26-640`（INT8） | `body/head/teammate/ai/tool/down/fyb/gouzi/yehuodun`；头优先 |
+| CS/CS2 | `cs2-yolo26s-640`、`cs2-yolo26s-416`（FP16 Opt3） | `ct_head/ct_body/t_head/t_body`；按选定阵营追踪，侧键 5 切换阵营 |
+| APEX | `apex-yolo26m-416`、`apex-yolo26m-640`（INT8） | `body/teammate/down/fake`；默认选 `body` |
+| 瓦洛兰特 | `valorant-yolo26s-640`、`valorant-yolo26s-416`（INT8） | `body/orb/recon_device/negative/flash_1..4`；仅身体目标 |
 
-APEX 的 640 模型来自 [apex_7w_8n.onnx](https://github.com/HydraHuYu/Yolov8-Apex-Aim-assist-with-IFF/blob/master/Model/apex_7w_8n.onnx)，作者说明敌我分类有局限。瓦洛兰特的 640 模型来自 [kenny_ultra_640_v11s.onnx](https://github.com/sakura-lj/valorant-ai-aim/blob/main/v11moudle/kenny_ultra_640_v11s.onnx)。原始 ONNX 的 SHA256 和来源记录在各配置的 `model_source`。引擎在 Nano 上用 TensorRT 10.3 FP16 构建。
+历史备用模型配置和引擎文件保留在 `profiles/` 与 `engine/` 中，不在控制台下拉列表中展示。原始 ONNX 的 SHA256、精度验证与构建参数记录在各配置的 `model_source`。
+
+## 全游戏采集卡模式（游戏 PC 端零软件）
+
+全部四款游戏的 416 与 640 模型均支持直接从接入 Nano 的 USB 采集卡读取画面，无需在游戏 PC 上运行任何抓屏或状态程序。控制台通过 `scripts/camera_probe.py` 读取 V4L2 设备能力，按 `1080p ≥180 FPS MJPG（硬件 NVDEC + nvvidconv 零拷贝 NV12 裁剪，最低延迟）> 1080p NV12（最高帧率，硬件 nvvidconv 零拷贝 NV12 裁剪）> 1080p MJPG（≥120 FPS 走硬件 NVDEC，<120 FPS 走异步局部 ROI 解码）> 1080p YUY2 > 其他 ≥640 档位` 自动推荐最佳采集参数，并提供整理后的可选模式列表（如 1080p 240Hz 硬解 / 1080p 120Hz 未压缩 NV12 / 2K 144Hz 硬解 / 1080p 60Hz 未压缩等）。
+
+控制台顶部「全游戏采集卡模式」面板与各游戏「识别与瞄点 → 采集卡模式」均支持按当前接入采集卡的实际 V4L2 能力自由切换档位：顶部支持一键下发到全部四款游戏并重启运行中游戏，单游戏面板支持单独覆盖并保存。采集线程同时做零开销黑帧/丢信号采样监测，发生连续纯黑无信号帧时在运行日志记录起止与持续毫秒数并在状态栏告警。
+
+> **Nano 端 USB 防断流提示**：部分 USB 3.0 采集卡（如 `ITE 048d:209a / VC-009Pro`）内置独立 USB 2.0 音频子设备，Linux 默认 `usbcore.autosuspend=2` 触发休眠会导致采集卡每隔数秒输出 2～3 秒纯黑帧（`luma=16`）。在 Nano 上关闭 USB 自动休眠（`usbcore.autosuspend=-1` 且 `/sys/bus/usb/devices/*/power/control=on`）即可彻底消除。
+
+在 Windows 执行一次 `./scripts/pc_client.ps1 -Action RegisterProtocol` 可注册被动协议 `displaylink://`（平时不运行任何进程、计划任务或端口）：点击网页「全游戏切回电脑抓屏」或「启动电脑抓屏」时由浏览器自动拉起本机抓屏（带 `--exit-on-camera --single-instance`），切回采集卡模式后抓屏进程在 1 秒内检测到 Nano 已切为 `camera` 并自动彻底退出。执行 `./scripts/pc_client.ps1 -Action UnregisterProtocol` 可清除该协议项。
 
 ### APEX YOLO11s 识别模式
 

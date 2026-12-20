@@ -41,4 +41,29 @@ class Timing(unittest.TestCase):
         self.assertEqual(item.capture_us,1000)
         self.assertEqual(preparation_timing(item,9000),{})
 
+    def test_should_exit_for_camera_only_exits_in_capture_card_mode(self):
+        from pc_capture import should_exit_for_camera
+        # Active PC game must stay alive.
+        self.assertFalse(should_exit_for_camera({
+            'service':{'running':True,'game':'apex','pc_game_code':3},
+            'games':[{'id':'apex','profile':{'capture':{'source':'pc'}}}],
+        }))
+        # Active camera game must exit.
+        self.assertTrue(should_exit_for_camera({
+            'service':{'running':True,'game':'apex','pc_game_code':None},
+            'games':[{'id':'apex','profile':{'capture':{'source':'camera'}}}],
+        }))
+        # Brief restart gap while switching to PC must not exit.
+        self.assertFalse(should_exit_for_camera({
+            'service':{'running':False,'game':None,'pc_game_code':None},
+            'games':[{'id':'apex','profile':{'capture':{'source':'pc'}}},
+                     {'id':'cs2','profile':{'capture':{'source':'camera'}}}],
+        }))
+        # Stopped service when all profiles are camera must exit.
+        self.assertTrue(should_exit_for_camera({
+            'service':{'running':False,'game':None,'pc_game_code':None},
+            'games':[{'id':'apex','profile':{'capture':{'source':'camera'}}},
+                     {'id':'cs2','profile':{'capture':{'source':'camera'}}}],
+        }))
+
 if __name__=='__main__':unittest.main()

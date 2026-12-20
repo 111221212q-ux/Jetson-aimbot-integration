@@ -48,9 +48,9 @@ template<class Check> void auto_fire_cases(Check check){
     c.allow_ai=true;a=AutoFire{};++f.box.sequence;a.step(c,f);++f.box.sequence;
     check(a.step(c,f).press,"AI can fire only with the explicit class opt-in");
     f.box.enemy=true;f.box.ai=false;c.allow_ai=false;
-    f.box.cx=f.box.aim_x=7;reject(FireReason::Alignment);f.box.cx=f.box.aim_x=0;
-    f.shift_x=7;reject(FireReason::Alignment);f.shift_x=0;
-    f.box.sigma_x=3;reject(FireReason::Alignment);f.box.sigma_x=.5f;
+    f.box.cx=f.box.aim_x=7.5f;reject(FireReason::Alignment);f.box.cx=f.box.aim_x=0;
+    f.shift_x=7.5f;reject(FireReason::Alignment);f.shift_x=0;
+    f.box.sigma_x=6;reject(FireReason::Alignment);f.box.sigma_x=.5f;
     f.shift_y=std::numeric_limits<float>::quiet_NaN();reject(FireReason::Alignment);f.shift_y=0;
     {
         AutoFire gate;
@@ -101,12 +101,12 @@ template<class Check> void auto_fire_cases(Check check){
     check(confirm(head,wide),"Observed and projected aim-centred regions agree");
     head.shift_y=-3;
     check(!confirm(head,wide),"Projected geometry cannot extend fire beyond the detected head");
-    head.shift_y=0;head.box.cy=-29;head.box.aim_y=-19;
+    head.shift_y=0;head.box.cy=-29.5f;head.box.aim_y=-19.5f;
     check(!confirm(head,wide),"The offset window is clipped by the actual box uncertainty margin");
     head.box.cy=-31;head.box.aim_y=-21;
     check(!confirm(head,wide),"A shifted aim point never authorizes pixels outside the actual detection");
     head.box.cy=head.box.aim_y=0;head.box.w=head.box.h=20;
-    head.box.cx=head.box.aim_x=7;
+    head.box.cx=head.box.aim_x=7.5f;
     check(confirm(head,wide),"Five-percent inset admits a wider valid interior than ten percent");
     wide.inset=.1f;check(!confirm(head,wide),"Ten-percent inset retains the tighter operator preference");
     wide.inset=.05f;head.box.cx=head.box.aim_x=0;head.box.w=8;head.box.h=10;
@@ -128,6 +128,12 @@ template<class Check> void auto_fire_cases(Check check){
     check(confirm(current,two),"Camera correction also applies to conservative two-frame confirmation");
     current.observed_shift_x=0;quick=AutoFire{};
     check(!quick.step(one,current).press,"A predicted hit without accepted camera correction is insufficient");
+    current.velocity_trusted=true;quick=AutoFire{};
+    check(quick.step(one,current).press,"Trusted moving velocity allows immediate predicted-position fire");
+    current.observed_shift_y=30;quick=AutoFire{};
+    check(!quick.step(one,current).press,"Trusted horizontal velocity still enforces observed Y alignment");
+    current.observed_shift_y=0;
+    current.velocity_trusted=false;
     current.observed_shift_x=-30;current.shift_x=0;quick=AutoFire{};
     check(!quick.step(one,current).press,"Current-view alignment cannot bypass the projected detection bound");
     current.shift_x=-30;current.observed_shift_y=std::numeric_limits<float>::quiet_NaN();quick=AutoFire{};
@@ -161,7 +167,7 @@ template<class Check> void auto_fire_cases(Check check){
     range.observed_shift_x=1;check(!fires(),"Observed geometry must stay inside the expanded region");
     range.observed_shift_x=0;range.shift_x=1;check(!fires(),"Projected geometry must stay inside the expanded region");
     range.shift_x=0;range.box.sigma_x=.1f;
-    check(!fires(),"Expansion retains the three-sigma uncertainty guard");
+    check(!fires(),"Expansion retains the uncertainty guard");
     range.box.sigma_x=0;range.armed=false;check(!fires(),"Expanded windows still require an active trigger");
     range.armed=true;range.age_ms=40;check(!fires(),"Expanded windows still reject stale frames");
     range.age_ms=0;range.box.enemy=false;check(!fires(),"Expansion cannot grant a disallowed class");

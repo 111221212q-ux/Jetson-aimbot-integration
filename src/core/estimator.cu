@@ -31,7 +31,7 @@ static inline float accel_est(float ybar, float m2, float beta, float dt,
 float estimator_step(EstimatorState& st, std::chrono::steady_clock::time_point now,
                      bool found, float best_dx, float best_dy,
                      float l_est,float max_v,bool reseed,bool ads_only,const FireDetection* fire,SourceStamp source,
-                     bool fast_horizontal_reversal,int64_t observed_x_us) {
+                     bool fast_horizontal_reversal,int64_t observed_x_us,bool adaptive_velocity,bool reset_y) {
     if(reseed)st=EstimatorState{};
     float dt=(float)elapsed_ms(now,st.t_prev); st.t_prev=now;
     dt=std::clamp(dt,1.0f,100.0f);
@@ -46,7 +46,7 @@ float estimator_step(EstimatorState& st, std::chrono::steady_clock::time_point n
     if (found) {
         if (!st.filt_init) { st.fx=best_dx;st.fy=best_dy;st.fvx=0;st.fvy=0;st.filt_init=true;
                               st.sig2x=st.sig2y=1;st.csx=st.csy=0;
-                              st.sig2rx=st.sig2ry=1;st.ybar_x=st.ybar_y=0;st.ax_e=st.ay_e=0; }
+                              st.sig2rx=st.sig2ry=1;st.ybar_x=st.ybar_y=0;st.fast_in_x=st.fast_in_y=0;st.vel_frames_x=0;st.ax_e=st.ay_e=0; }
         else {
             float Lc=l_est*PRED_L_COMP;
             auto c0=ledger.at(shift_ms(now,-(double)Lc-dt));
@@ -59,13 +59,22 @@ float estimator_step(EstimatorState& st, std::chrono::steady_clock::time_point n
                 c1.first=ledger.at(TimePoint(microseconds(observed_x_us))).first;
             }
             float cax=(float)(c1.first-c0.first), cay=(float)(c1.second-c0.second);
-            float px_pred=st.fx+st.fvx*dt-s_x*cax, py_pred=st.fy+st.fvy*dt-s_y*cay;
+            if (reset_y) {
+                st.fy=best_dy; st.fvy=0; st.csy=0;
+                st.sig2y=st.sig2ry=1; st.ybar_y=0; st.fast_in_y=0; st.ay_e=0;
+                st.reb_y=true;
+                float rb_hold=ACC_RB_HOLD_N*dt
+                    /std::max(1e-6f,std::min(0.60f,PRED_BETA0*dt/PRED_DT0));
+                st.reb_until_y=shift_ms(now,rb_hold);
+            }
+            float px_pred=st.fx+st.fvx*dt-s_x*cax;
+            float py_pred=reset_y?best_dy:(st.fy+st.fvy*dt-s_y*cay);
             float inx=best_dx-px_pred, iny=best_dy-py_pred;
             if (std::hypot(inx,iny)>TRACK_JUMP_GATE) { st.fx=best_dx;st.fy=best_dy;st.fvx=0;st.fvy=0;
                 st.reverse_ms=0;
                 st.csx=st.csy=0;
                 // 跳变 = 目标模型破缺: v̂ 从 0 重建, â 传感器一并清零抑制
-                st.sig2rx=st.sig2ry=1;st.ybar_x=st.ybar_y=0;st.ax_e=st.ay_e=0;
+                st.sig2rx=st.sig2ry=1;st.ybar_x=st.ybar_y=0;st.fast_in_x=st.fast_in_y=0;st.vel_frames_x=0;st.ax_e=st.ay_e=0;
                 st.reb_x=st.reb_y=true;
                 float rb_hold=ACC_RB_HOLD_N*dt
                     /std::max(1e-6f,std::min(0.60f,PRED_BETA0*dt/PRED_DT0));
@@ -86,7 +95,7 @@ float estimator_step(EstimatorState& st, std::chrono::steady_clock::time_point n
                    auto c0n=ledger.at(shift_ms(now,-(double)l_est-dt));
                    auto c1n=ledger.at(shift_ms(now,-(double)l_est));
                    float inx_c=aligned_x?inx:inx-s_x*((c1.first-c0.first)-(float)(c1n.first-c0n.first));
-                   float iny_c=iny-s_y*((c1.second-c0.second)-(float)(c1n.second-c0n.second));
+                   float iny_c=reset_y?0.0f:iny-s_y*((c1.second-c0.second)-(float)(c1n.second-c0n.second));
                    float clx=std::clamp(inx_c,-ACC_SIG_CLIP_K*srx,ACC_SIG_CLIP_K*srx);
                    float cly=std::clamp(iny_c,-ACC_SIG_CLIP_K*sry,ACC_SIG_CLIP_K*sry);
                    st.sig2rx+=beta*(clx*clx-st.sig2rx);
@@ -146,16 +155,41 @@ float estimator_step(EstimatorState& st, std::chrono::steady_clock::time_point n
                        st.reverse_ms=consecutive?duration:opposite?dt:0;
                    }
                    if ((confirmed_reverse||st.csx>=CUSUM_H) && st.fvx!=0) { st.fvx=0; st.csx=0;
-                       st.reverse_ms=0;
+                       st.reverse_ms=0; st.fast_in_x=0; st.vel_frames_x=0;
                        st.reb_x=true; st.reb_until_x=shift_ms(now,ACC_RB_HOLD_N*dt/beta); }
-                   if (st.csy>=CUSUM_H && st.fvy!=0) { st.fvy=0; st.csy=0;
+                   else { st.vel_frames_x=std::min(st.vel_frames_x+1,1000); }
+                   if (st.csy>=CUSUM_H && st.fvy!=0) { st.fvy=0; st.csy=0; st.fast_in_y=0;
                        st.reb_y=true; st.reb_until_y=shift_ms(now,ACC_RB_HOLD_N*dt/beta); }
+                   // 短时窗同向清洗创新 EMA (仅采集卡模式 adaptive_velocity 的 X 轴开启):
+                   //   只加速横向追速 (最高 2.5× β), 不放大 α 且 Y 轴严格保持基线 β —
+                   //   避免自身下蹲引起镜头下沉时在 Y 轴产生假高速把准星拉飞到头顶。
+                   //   电脑抓屏模式严格保持原版基线 α/β。
+                   float boost_x=1.0f;
+                   st.fast_in_y=0;
+                   if (adaptive_velocity) {
+                       const float rho_fast=1.0f-std::exp(-dt/PRED_FAST_TAU_MS);
+                       const float fin_x=std::max(gx_own,0.35f)*std::clamp(inx_c,-5.0f*srx,5.0f*srx);
+                       st.fast_in_x+=rho_fast*(fin_x-st.fast_in_x);
+                       auto fast_beta_boost=[](float fast_in,float raw_in,float sr,float g_own){
+                           if(g_own<=0.15f||fast_in*raw_in<=0.0f)return 1.0f;
+                           const float thr=PRED_FAST_SIGMA*std::max(sr,PRED_FAST_FLOOR_PX);
+                           const float mag=std::fabs(fast_in);
+                           if(mag<=thr)return 1.0f;
+                           const float excess=std::clamp((mag/thr)-1.0f,0.0f,1.0f);
+                           return 1.0f+(PRED_FAST_BETA_MAX-1.0f)*excess;
+                       };
+                       boost_x=fast_beta_boost(st.fast_in_x,inx_c,srx,gx_own);
+                   } else {
+                       st.fast_in_x=0;
+                       st.vel_frames_x=0;
+                   }
+                   const float beta_x=adaptive_velocity?std::min(0.60f,beta*boost_x):beta;
                    st.fx=px_pred+alpha*inx; st.fy=py_pred+alpha*iny;
-                   st.fvx+=(beta/dt)*inx; st.fvy+=(beta/dt)*iny;
+                   st.fvx+=(beta_x/dt)*inx; st.fvy+=(beta/dt)*iny;
                    float lim_a=max_v/(ACC_TAU_L*std::max(1.0f,l_est));
                    st.ax_e=accel_est(st.ybar_x,st.sig2rx,beta,dt,rho,lim_a);
                    st.ay_e=accel_est(st.ybar_y,st.sig2ry,beta,dt,rho,lim_a);
-                   if (st.reb_x) st.ax_e=0;
+                   if (st.reb_x||boost_x>1.1f) st.ax_e=0;
                    if (st.reb_y) st.ay_e=0;
                    st.last_dt=dt; st.last_alpha=alpha; st.last_beta=beta; }
         }
@@ -168,6 +202,10 @@ float estimator_step(EstimatorState& st, std::chrono::steady_clock::time_point n
           g_target.fire=fire?*fire:FireDetection{};
           g_target.fire.tracking_lead=horizontal_lead(st.fvx,g_target.fire.tracking_lead_ms,
                                                        !st.reb_x&&st.csx==0);
+          // 仅采集卡模式确认稳定横移时开启 X 轴预测开火信任 (避免高延迟下 observed_shift_x
+          //   因忽略目标速度而锁死移动靶开火); Y 轴与静止/变向目标仍保持实测+预测双校验。
+          g_target.fire.velocity_trusted=adaptive_velocity&&st.vel_frames_x>=4&&st.csx<CUSUM_C&&
+                                         std::fabs(st.fvx)>0.15f;
           g_target.fire.sigma_x=std::sqrt(std::max(0.0f,st.sig2rx));
           g_target.fire.sigma_y=std::sqrt(std::max(0.0f,st.sig2ry));
           g_target.px=st.fx;g_target.py=st.fy;g_target.vx=st.fvx;g_target.vy=st.fvy;

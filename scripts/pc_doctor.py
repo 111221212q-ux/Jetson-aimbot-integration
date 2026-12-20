@@ -68,8 +68,8 @@ def detect_outputs():
         return [], str(exc)
 
 
-def read_sender_status():
-    path = ROOT / 'build' / 'pc-input' / 'sender-status.json'
+def read_sender_status(status_path=None):
+    path = Path(status_path) if status_path else (ROOT / 'build' / 'pc-input' / 'sender-status.json')
     if not path.is_file():
         return None
     try:
@@ -85,6 +85,7 @@ def main():
     parser.add_argument('--host', default='192.168.55.1')
     parser.add_argument('--console-port', type=int, default=8765)
     parser.add_argument('--brief', action='store_true')
+    parser.add_argument('--status-file', type=Path, default=None)
     args = parser.parse_args()
 
     ok = True
@@ -168,7 +169,7 @@ def main():
         print('[INFO] 当前游戏使用 USB 采集卡或未启动 PC 抓屏')
 
     if not args.brief:
-        status = read_sender_status()
+        status = read_sender_status(args.status_file)
         if status:
             print(
                 f"[INFO] 发送端状态: state={status.get('state')} · slot={status.get('game')} · "

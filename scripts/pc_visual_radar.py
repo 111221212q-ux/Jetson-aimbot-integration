@@ -132,10 +132,11 @@ class Strip:
             location = self.win.corner()
             if location is None:
                 return
-            # SWP_NOACTIVATE keeps focus with the foreground window.
-            if not self.win.position(self.hwnd, w.HWND(-2), *location, WIDTH, HEIGHT, 0x0010):
-                return
+            x, y = location
+            self.window.geometry(f'{WIDTH}x{HEIGHT}+{x}+{y}')
             self.window.deiconify()
+            # SWP_NOACTIVATE keeps focus with the foreground window.
+            self.win.position(self.hwnd, w.HWND(-2), x, y, WIDTH, HEIGHT, 0x0010)
             self.visible = True
         if mask != self.mask:
             for i, bar in enumerate(self.bars):

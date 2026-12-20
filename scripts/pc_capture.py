@@ -28,17 +28,22 @@ from pc_protocol import Header, receive, PING, PONG, HELLO, FRAME, ACK, STATUS, 
 # name: the Nano console owns that mapping and reports the code in /api/state,
 # so a slot switch needs no restring of this program.
 CODES={'p1':1,'p2':2,'p3':3,'p4':4}
+DESKTOP_CLASSES={'Progman','WorkerW'}
 BENCH_FLAG=4
 CLOCK_SAMPLES=8
 SUPER_SPEED_BYTES_PER_S=80_000_000
 user32=C.WinDLL('user32');kernel=C.WinDLL('kernel32')
 user32.GetForegroundWindow.restype=W.HWND
+user32.GetClassNameW.argtypes=[W.HWND,W.LPWSTR,C.c_int]
+user32.GetClassNameW.restype=C.c_int
 user32.GetClientRect.argtypes=[W.HWND,C.POINTER(W.RECT)]
 user32.ClientToScreen.argtypes=[W.HWND,C.POINTER(W.POINT)]
 
 def foreground(desktop_rect,expected):
     hwnd=user32.GetForegroundWindow()
     if not hwnd:return False
+    class_name=C.create_unicode_buffer(64)
+    if user32.GetClassNameW(hwnd,class_name,64) and class_name.value in DESKTOP_CLASSES:return False
     rect=W.RECT();point=W.POINT()
     if not user32.GetClientRect(hwnd,C.byref(rect)) or not user32.ClientToScreen(hwnd,C.byref(point)):return False
     return (rect.right-rect.left,rect.bottom-rect.top)==expected and (point.x,point.y)==(desktop_rect.left,desktop_rect.top)
@@ -329,6 +334,36 @@ def resolve_nano_config(state,explicit_desktop=None):
         return None,0,0,None
     return game,active[0],active[1],desktop
 
+def should_exit_for_camera(state):
+    """Return True when Nano is explicitly in capture-card mode so PC sender exits to zero processes."""
+    service=state.get('service',{})
+    games=state.get('games') or []
+    active_game=service.get('game')
+    if service.get('running'):
+        if service.get('pc_game_code') is not None:
+            return False
+        if active_game:
+            entry=next((g for g in games if g.get('id')==active_game),None)
+            if entry and entry.get('profile',{}).get('capture',{}).get('source')=='camera':
+                return True
+        return True
+    ready_profiles=[g.get('profile') for g in games if g.get('profile')]
+    return bool(ready_profiles) and all(p.get('capture',{}).get('source')=='camera' for p in ready_profiles)
+
+def acquire_single_instance(name='Local\\DisplayLinkCaptureSender'):
+    k32=C.WinDLL('kernel32',use_last_error=True)
+    k32.CreateMutexW.argtypes=[W.LPVOID,W.BOOL,W.LPCWSTR]
+    k32.CreateMutexW.restype=W.HANDLE
+    k32.CloseHandle.argtypes=[W.HANDLE]
+    k32.CloseHandle.restype=W.BOOL
+    handle=k32.CreateMutexW(None,False,name)
+    if not handle:
+        return None,True
+    if C.get_last_error()==183:
+        k32.CloseHandle(handle)
+        return None,False
+    return (k32,handle),True
+
 def write_status(args,source,metrics,totals):
     size,crop=source.geometry;desktop=source.desktop
     capture_name=f'dxgi-native{size}' if size==crop else f'dxgi-area{size}'
@@ -365,7 +400,14 @@ def main():
     parser.add_argument('--first-raw')
     parser.add_argument('--telemetry',type=Path)
     parser.add_argument('--bench-desktop',action='store_true')
+    parser.add_argument('--exit-on-camera',action='store_true',help='Exit cleanly when Nano switches to capture card mode')
+    parser.add_argument('--single-instance',action='store_true',help='Exit immediately if another PC capture sender is already running')
     args=parser.parse_args()
+    mutex_state=None
+    if args.single_instance:
+        mutex_state,acquired=acquire_single_instance()
+        if not acquired:
+            return
     explicit_desktop=tuple(args.desktop) if args.desktop is not None else None
     initial_desktop=explicit_desktop or (2560,1440)
     try:geometry(args.input_size,args.crop_size)
@@ -399,6 +441,7 @@ def main():
     # The private USB endpoint must not pass through Windows proxy discovery.
     opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
     def configure():
+        camera_hits=0
         while not stop.is_set():
             try:
                 with opener.open(f'http://{args.host}:8765/api/state',timeout=2) as reply:state=json.load(reply)
@@ -407,10 +450,18 @@ def main():
                     if usb_speed=='super-speed':args.active_mode='raw'
                     elif usb_speed and usb_speed!='super-speed':args.active_mode='zstd'
                 game,size,crop_size,desktop=resolve_nano_config(state,explicit_desktop)
+                if args.exit_on_camera and should_exit_for_camera(state):
+                    camera_hits+=1
+                    source.configure(None)
+                    if camera_hits>=2:
+                        stop.set()
+                        return
+                else:
+                    camera_hits=0
                 if game is None:source.configure(None)
                 else:source.configure(game,size,crop_size,desktop)
             except (OSError,ValueError,KeyError,TypeError):source.configure(None)
-            stop.wait(2)
+            stop.wait(1 if args.exit_on_camera else 2)
     if args.game=='auto':threading.Thread(target=configure,daemon=True).start()
     try:
         while not stop.is_set() and (args.seconds<=0 or time.monotonic()-start<args.seconds):
@@ -441,6 +492,9 @@ def main():
         timer.timeEndPeriod(1);sys.setswitchinterval(old_switch_interval)
         args.status_executor.shutdown(wait=True)
         write_status(args,source,metrics,totals)
+        if mutex_state is not None:
+            k32,handle=mutex_state
+            k32.CloseHandle(handle)
         print(json.dumps({'captured':source.frames,'sent':totals['sent'],
                          'elapsed_s':time.monotonic()-start,'recent_errors':list(errors)},indent=2),flush=True)
 

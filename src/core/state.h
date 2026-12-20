@@ -155,6 +155,8 @@ inline std::atomic<float> g_response_scale{1.0f}, g_integral_cap_scale{1.0f};
 inline std::atomic<float> g_feedforward_scale{1.0f};
 inline std::atomic<float> g_aim_output_scale{1.0f};
 inline std::atomic<float> g_aim_output_limit{0};      // px/ms; 0 inherits -x
+inline std::atomic<bool>  g_human_motion_enabled{false}; // Valorant human-like synthetic mouse kinematics
+inline std::atomic<bool>  g_spray_body_active{false};    // Active when sustained fire reaches body-center spray threshold
 // Negative means inherit the corresponding base/ADS operator preference.
 inline std::atomic<float> g_hip_response_scale{-1},g_hip_integral_cap_scale{-1},g_hip_feedforward_scale{-1};
 inline std::atomic<float> g_p_scale{1},g_i_scale{1},g_d_scale{0};

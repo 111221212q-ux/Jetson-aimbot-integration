@@ -23,6 +23,8 @@ struct EstimatorState {
     float sig2x=1,sig2y=1,csx=0,csy=0;   // CUSUM 状态 (σ 自标定, 归零重拉)
     float sig2rx=1,sig2ry=1;             // â 传感器稳健尺度 σ̂_r (清洗创新二阶矩)
     float ybar_x=0,ybar_y=0;             // 创新均值 EMA ȳ (â 传感器)
+    float fast_in_x=0,fast_in_y=0;       // 短时窗同向清洗创新 EMA (高速移动靶自适应 β 加速)
+    int vel_frames_x=0;                  // X 轴连续稳定跟踪帧数 (用于移动靶前瞻与预测开火信任)
     float ax_e=0,ay_e=0;                 // 加速度估计 â (0 = 未通过显著性/重建/门控)
     bool reb_x=true,reb_y=true;          // 重建抑制旗标 (v̂ 自 0 重建期 â 无定义)
     std::chrono::steady_clock::time_point reb_until_x=std::chrono::steady_clock::time_point::min(),
@@ -35,8 +37,10 @@ struct EstimatorState {
 // 钳制到 1–100)。found/best_dx/best_dy 为本帧目标筛选结果; 自身运动的三处换算
 // (预测减法/清洗创新/自身活动门) 取 **本帧一次快照** 的账本来源与逐轴比例
 // (io/pad_output.h 的 own_motion_ledger/own_motion_scale, 随输出模式路由)。
+// adaptive_velocity 仅采集卡模式开启 (高延迟补偿); 电脑抓屏模式保持纯基线 α-β 避免与低延迟响应叠加抖动。
 float estimator_step(EstimatorState& st, std::chrono::steady_clock::time_point now,
                      bool found, float best_dx, float best_dy,
                      float l_est, float max_v, bool reseed=false, bool ads_only=false,
                      const FireDetection* fire=nullptr,SourceStamp source={},
-                     bool fast_horizontal_reversal=false,int64_t observed_x_us=0);
+                     bool fast_horizontal_reversal=false,int64_t observed_x_us=0,
+                     bool adaptive_velocity=false,bool reset_y=false);

@@ -139,4 +139,27 @@ class GeometryTests(unittest.TestCase):
             finally:
                 pc_dxgi._pack_dll,pc_dxgi.cv2=old_dll,old_cv2
 
+    @unittest.skipUnless(sys.platform=='win32','Windows foreground geometry check')
+    def test_foreground_excludes_desktop_shell(self):
+        import types
+        import pc_capture
+        rect_obj=types.SimpleNamespace(left=0,top=0)
+        class FakeUser32:
+            def __init__(self,cls_name):self.cls_name=cls_name
+            def GetForegroundWindow(self):return 123
+            def GetClassNameW(self,hwnd,buf,size):buf.value=self.cls_name;return len(self.cls_name)
+            def GetClientRect(self,hwnd,rect_ptr):
+                r=rect_ptr._obj;r.left=0;r.top=0;r.right=2560;r.bottom=1440;return 1
+            def ClientToScreen(self,hwnd,pt_ptr):
+                p=pt_ptr._obj;p.x=0;p.y=0;return 1
+        old=pc_capture.user32
+        try:
+            for cls in ('Progman','WorkerW'):
+                pc_capture.user32=FakeUser32(cls)
+                self.assertFalse(pc_capture.foreground(rect_obj,(2560,1440)))
+            pc_capture.user32=FakeUser32('UnrealWindow')
+            self.assertTrue(pc_capture.foreground(rect_obj,(2560,1440)))
+        finally:
+            pc_capture.user32=old
+
 if __name__=='__main__':unittest.main()

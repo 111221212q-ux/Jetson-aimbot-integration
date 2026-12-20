@@ -187,16 +187,21 @@ class ConsoleTests(unittest.TestCase):
         new.update(engine='engine/yolo26.engine',labels=['body','head','teammate','ai','tool','down','fyb','laotai'],output_format='end2end')
         new['contract']={**new['contract'],'output_format':'end2end'}
         new['targets'].append({'label':'ai','y_percent':80,'ads_only':True})
+        alt=json.loads(json.dumps(old))
+        alt.update(engine='engine/yolo26-416.engine',preprocess='crop')
+        alt['contract']={**alt['contract'],'input':{**alt['contract']['input'],'shape':[1,3,416,416]}}
+        alt['capture'].update(source='pc',pc={'game':'delta-force','input_size':416,'crop_size':932})
         (self.root/'profiles/delta-force-yolo26-640.json').write_text(json.dumps(new))
-        (self.root/'profiles/delta-force-640.json').write_text(json.dumps(old))
+        (self.root/'profiles/delta-force-yolo26-416.json').write_text(json.dumps(alt))
         got=self.console.save('delta-force',{'model_variant':'delta-force-yolo26-640','targets':old['targets']})
         self.assertEqual(got['labels'],new['labels'])
         self.assertEqual(got['output_format'],'end2end')
         self.assertEqual(got['targets'][-1],new['targets'][-1])
-        got=self.console.save('delta-force',{'model_variant':'delta-force-640','targets':got['targets']})
-        self.assertEqual(got['labels'],old['labels'])
+        got=self.console.save('delta-force',{'model_variant':'delta-force-yolo26-416','targets':got['targets']})
+        self.assertEqual(got['labels'],alt['labels'])
         self.assertEqual(got['targets'],old['targets'])
         self.assertEqual(got['output_format'],'raw')
+        with self.assertRaises(ValueError):self.console.save('delta-force',{'model_variant':'delta-force-640'})
 
     def test_partial_control_save_preserves_hip_preferences(self):
         self.console.save('delta-force',{'control':{'hip_response_scale':.35,'hip_p_scale':1.275}})
@@ -217,24 +222,26 @@ class ConsoleTests(unittest.TestCase):
         new['contract']={**new['contract'],'input':{**new['contract']['input'],'shape':[1,3,416,416]},
             'output':{**new['contract']['output'],'shape':[1,300,6]},'output_format':'end2end'}
         new['capture'].update(source='pc',pc={'game':'valorant','input_size':416,'crop_size':932})
-        for name,p in [('valorant',old),('valorant-legacy640',old),('valorant-yolo26s-416',new)]:
+        for name,p in [('valorant',old),('valorant-yolo26s-640',old),('valorant-yolo26s-416',new)]:
             (self.root/'profiles'/f'{name}.json').write_text(json.dumps(p),encoding='utf-8')
-        got=self.console.save('valorant',{'model_variant':'valorant-yolo26s-416'})
+        got=self.console.save('valorant',{'model_variant':'valorant-yolo26s-416','capture':{'source':'pc'}})
         self.assertEqual(got['targets'],new['targets']);self.assertNotIn('head',got['labels'])
         self.assertEqual(got['capture']['source'],'pc');self.assertEqual(got['capture']['pc']['crop_size'],932)
         self.assertEqual(got['speed'],old['speed']);self.assertEqual(got['delay_ms'],old['delay_ms'])
         self.console.save('valorant',{'targets':[{'label':'body','y_percent':87}]})
-        got=self.console.save('valorant',{'model_variant':'valorant-legacy640'})
+        got=self.console.save('valorant',{'model_variant':'valorant-yolo26s-640'})
         self.assertEqual(got['targets'][0],next(t for t in old['targets'] if t['label']=='head'))
         self.assertEqual(got['targets'][1],{'label':'body','y_percent':87})
         self.assertEqual(got['capture']['pc']['input_size'],640)
-        for changes in ({'model_variant':'apex-yolo26m-416'},{'model_variant':'valorant-yolo26s-416','capture':{'source':'camera'}}):
+        got=self.console.save('valorant',{'model_variant':'valorant-yolo26s-416','capture':{'source':'camera'}})
+        self.assertEqual(got['capture']['source'],'camera')
+        for changes in ({'model_variant':'apex-yolo26m-416'},{'model_variant':'valorant-legacy640'}):
             with self.assertRaises(ValueError):self.console.save('valorant',changes)
 
     def test_apex_semantic_target_switch_and_legacy_round_trip(self):
         old=json.loads((ROOT/'profiles/apex.json').read_text(encoding='utf-8'))
-        # Fixture explicitly models the legacy two-class detector regardless of
-        # which model is currently installed in the developer's profiles.
+        # Fixture explicitly models a two-class enemy/teammate detector so semantic
+        # target migration (enemy <-> body) is verified across allowed variants.
         old.update(engine='engine/legacy-apex.engine',labels=['enemy','teammate'],
                    targets=[{'label':'enemy','y_percent':80}],output_format='raw')
         old['contract']={**old['contract'],'input':{**old['contract']['input'],'shape':[1,3,640,640]},
@@ -246,19 +253,94 @@ class ConsoleTests(unittest.TestCase):
         new['contract']={**new['contract'],'input':{**new['contract']['input'],'shape':[1,3,416,416]},
             'output':{**new['contract']['output'],'shape':[1,300,6]},'output_format':'end2end'}
         new['capture'].update(source='pc',pc={'game':'apex','input_size':416,'crop_size':932})
-        for name,p in [('apex',old),('apex-legacy640',old),('apex-yolo26m-416',new)]:
+        for name,p in [('apex',old),('apex-yolo26m-640',old),('apex-yolo26m-416',new)]:
             (self.root/'profiles'/f'{name}.json').write_text(json.dumps(p),encoding='utf-8')
         got=self.console.save('apex',{'model_variant':'apex-yolo26m-416'})
         self.assertEqual(got['targets'],new['targets'])
         self.assertEqual(got['labels'],new['labels'])
-        self.assertEqual(got['capture']['source'],'pc')
+        self.assertEqual(got['capture']['source'],'camera')
         self.assertEqual(got['capture']['pc']['input_size'],416)
         self.assertEqual(got['speed'],old['speed']);self.assertEqual(got['delay_ms'],old['delay_ms'])
         self.console.save('apex',{'targets':[{'label':'body','y_percent':63,'y_pixels':2}]})
-        got=self.console.save('apex',{'model_variant':'apex-legacy640'})
+        got=self.console.save('apex',{'model_variant':'apex-yolo26m-640'})
         self.assertEqual(got['targets'],[{'label':'enemy','y_percent':63,'y_pixels':2}]);self.assertEqual(got['output_format'],'raw')
         self.assertEqual(got['capture']['pc']['input_size'],640)
-        with self.assertRaises(ValueError):self.console.save('apex',{'model_variant':'cs2-yolo26m-416'})
+        for bad in ('cs2-yolo26s-416','apex-legacy640'):
+            with self.assertRaises(ValueError):self.console.save('apex',{'model_variant':bad})
+
+    def test_all_games_capture_mode_switches_camera_and_pc(self):
+        for game in ('delta-force','cs2','apex','valorant'):
+            shutil.copy2(ROOT/'profiles'/f'{game}.json',self.root/'profiles'/f'{game}.json')
+        fake_cam={'ready':True,'device':'/dev/video0','name':'USB2 Video',
+                  'selected':{'device':'/dev/video0','format':'MJPG','width':1920,'height':1080,'fps':50,'mjpeg_roi':True},
+                  'modes':[]}
+        launched=[]
+        self.console.service=lambda:{'running':True,'game':'cs2','assistance':True}
+        self.console.launch=lambda g,a:launched.append((g,a))
+        with patch.object(self.console,'camera_state',return_value={'ready':False,'device':None,'name':None,'selected':None,'modes':[]}):
+            with self.assertRaises(ValueError):self.console.action({'action':'capture_mode','mode':'camera'})
+        with patch.object(self.console,'camera_state',return_value=fake_cam):
+            res=self.console.action({'action':'capture_mode','mode':'camera'})
+        self.assertTrue(res['ok'])
+        self.assertEqual(set(res['games']),{'delta-force','cs2','apex','valorant'})
+        for game in ('delta-force','cs2','apex','valorant'):
+            cap=self.console.profile(game)['capture']
+            self.assertEqual(cap['source'],'camera')
+            self.assertEqual((cap['device'],cap['format'],cap['fps'],cap['mjpeg_roi']),('/dev/video0','MJPG',50,True))
+        self.assertEqual(launched,[('cs2',True)])
+        res_pc=self.console.action({'action':'capture_mode','mode':'pc'})
+        self.assertTrue(res_pc['ok'])
+        for game in ('delta-force','cs2','apex','valorant'):
+            self.assertEqual(self.console.profile(game)['capture']['source'],'pc')
+        self.assertEqual(launched,[('cs2',True),('cs2',True)])
+
+    def test_source_tuning_separates_delay_and_pid_between_camera_and_pc(self):
+        self.console.save('delta-force',{
+            'capture':{'source':'pc'},
+            'delay_ms':22.5,
+            'speed':[180,185],
+            'ads_speed':[240,245],
+            'control':{'response_scale':1.0,'integral_cap_scale':0.15,'feedforward_scale':1.0,'hip_response_scale':0.95},
+        })
+        fake_cam={'ready':True,'device':'/dev/video0','name':'USB2 Video',
+                  'selected':{'device':'/dev/video0','format':'MJPG','width':1920,'height':1080,'fps':50,'mjpeg_roi':True},
+                  'modes':[]}
+        with patch.object(self.console,'camera_state',return_value=fake_cam):
+            switched=self.console.save('delta-force',{
+                'capture':{'source':'camera'},
+                'delay_ms':80.4,
+                'speed':[208,260],
+                'ads_speed':[286,357],
+                'control':{'response_scale':0.65,'integral_cap_scale':0.08,'feedforward_scale':0.4,'hip_response_scale':0.7},
+            })
+        self.assertEqual(switched['delay_ms'],80.4)
+        self.assertEqual(switched['speed'],[208,260])
+        self.assertEqual(switched['ads_speed'],[286,357])
+        self.assertEqual(switched['control']['response_scale'],0.65)
+        self.assertEqual(switched['source_tuning']['pc']['delay_ms'],22.5)
+        self.assertEqual(switched['source_tuning']['pc']['speed'],[180,185])
+        self.assertEqual(switched['source_tuning']['pc']['ads_speed'],[240,245])
+        self.assertEqual(switched['source_tuning']['pc']['control']['response_scale'],1.0)
+        self.assertEqual(switched['source_tuning']['camera']['delay_ms'],80.4)
+        self.assertEqual(switched['source_tuning']['camera']['speed'],[208,260])
+        self.assertEqual(switched['source_tuning']['camera']['control']['response_scale'],0.65)
+        back_pc=self.console.save('delta-force',{'capture':{'source':'pc'}})
+        self.assertEqual(back_pc['delay_ms'],22.5)
+        self.assertEqual(back_pc['speed'],[180,185])
+        self.assertEqual(back_pc['ads_speed'],[240,245])
+        self.assertEqual(back_pc['control']['response_scale'],1.0)
+        self.assertEqual(back_pc['control']['integral_cap_scale'],0.15)
+        self.assertEqual(back_pc['control']['hip_response_scale'],0.95)
+        with patch.object(self.console,'camera_state',return_value=fake_cam):
+            self.console.action({'action':'capture_mode','mode':'camera'})
+        back_cam=self.console.profile('delta-force')
+        self.assertEqual(back_cam['delay_ms'],80.4)
+        self.assertEqual(back_cam['speed'],[208,260])
+        self.assertEqual(back_cam['ads_speed'],[286,357])
+        self.assertEqual(back_cam['control']['response_scale'],0.65)
+        self.assertEqual(back_cam['control']['integral_cap_scale'],0.08)
+        self.assertEqual(back_cam['control']['feedforward_scale'],0.4)
+        self.assertEqual(back_cam['control']['hip_response_scale'],0.7)
 
     def test_cs2_class_order_change_preserves_selected_faction_and_offsets(self):
         old=json.loads((ROOT/'profiles/cs2.json').read_text(encoding='utf-8'))
@@ -269,11 +351,13 @@ class ConsoleTests(unittest.TestCase):
         new['contract']={**new['contract'],'input':{**new['contract']['input'],'shape':[1,3,416,416]},
             'output':{**new['contract']['output'],'shape':[1,300,6]},'output_format':'end2end'}
         new['capture'].update(source='pc',pc={'game':'cs2','input_size':416,'crop_size':932})
-        for name,p in [('cs2',old),('cs2-yolo26m-416',new)]:
+        for name,p in [('cs2',old),('cs2-yolo26s-416',new)]:
             (self.root/'profiles'/f'{name}.json').write_text(json.dumps(p),encoding='utf-8')
-        got=self.console.save('cs2',{'model_variant':'cs2-yolo26m-416'})
+        got=self.console.save('cs2',{'model_variant':'cs2-yolo26s-416'})
         self.assertEqual(got['targets'],old['targets'])
         self.assertEqual([got['labels'].index(t['label']) for t in got['targets']],[2,3])
+        for bad in ('cs2-yolo26m-416','cs2-legacy640'):
+            with self.assertRaises(ValueError):self.console.save('cs2',{'model_variant':bad})
 
     def setUp(self):
         self.directory=tempfile.TemporaryDirectory();self.addCleanup(self.directory.cleanup)
@@ -405,6 +489,102 @@ class ConsoleTests(unittest.TestCase):
             self.assertEqual(response.status,200)
             self.assertEqual(response.read(),payload)
             self.assertIn('display-link.zip',response.headers.get('Content-Disposition',''))
+
+    def test_camera_mode_selection_global_and_per_game(self):
+        probed={
+            'ready':True,
+            'device':'/dev/video0',
+            'name':'VC-009Pro',
+            'selected':{'device':'/dev/video0','format':'MJPG','width':1920,'height':1080,'fps':240,'mjpeg_roi':False},
+            'modes':[
+                {'id':'MJPG:1920x1080:240','device':'/dev/video0','format':'MJPG','width':1920,'height':1080,'fps':240,'mjpeg_roi':False,'label':'1080p 240 FPS'},
+                {'id':'NV12:1920x1080:120','device':'/dev/video0','format':'NV12','width':1920,'height':1080,'fps':120,'mjpeg_roi':False,'label':'1080p 120 FPS'},
+                {'id':'MJPG:2560x1440:144','device':'/dev/video0','format':'MJPG','width':2560,'height':1440,'fps':144,'mjpeg_roi':False,'label':'2K 144 FPS'},
+            ],
+        }
+        shutil.copy2(ROOT/'profiles/valorant.json',self.root/'profiles/valorant.json')
+        self.console.camera_state=lambda:probed
+        self.console.service=lambda:{'running':False,'pid':0,'game':None,'assistance':False}
+        res=self.console.action({'action':'capture_mode','mode':'camera','camera_mode':'NV12:1920x1080:120'})
+        self.assertTrue(res['ok'])
+        for game in ('delta-force','valorant'):
+            cap=self.console.profile(game)['capture']
+            self.assertEqual((cap['source'],cap['format'],cap['width'],cap['height'],cap['fps'],cap['mjpeg_roi']),
+                             ('camera','NV12',1920,1080,120,False))
+            self.assertNotIn('camera_mode',cap)
+        got=self.console.save('valorant',{'capture':{'source':'camera','camera_mode':'MJPG:1920x1080:240'}})
+        self.assertEqual((got['capture']['format'],got['capture']['fps'],got['capture']['mjpeg_roi']),('MJPG',240,False))
+        self.assertEqual(self.console.profile('delta-force')['capture']['fps'],120)
+        with self.assertRaises(ValueError):
+            self.console.save('valorant',{'capture':{'source':'camera','camera_mode':'MJPG:800x600:99'}})
+        with self.assertRaises(ValueError):
+            self.console.action({'action':'capture_mode','mode':'camera','camera_mode':'MJPG:800x600:99'})
+
+    def test_valorant_human_motion_save_and_launch(self):
+        from types import SimpleNamespace
+        import models
+        shutil.copy2(ROOT/'profiles/valorant.json',self.root/'profiles/valorant.json')
+        shutil.copy2(ROOT/'profiles/cs2.json',self.root/'profiles/cs2.json')
+        got=self.console.save('valorant',{'human_motion':{'enabled':False}})
+        self.assertEqual(got['human_motion'],{'enabled':False})
+        args=SimpleNamespace(profile='valorant',mode='hidg',preview=False,passthrough=False,
+                             max_frames=0,telemetry=None,collect=None,video=None,mouse=None)
+        self.assertNotIn('--human-motion',models.launch_command(got,args))
+        got=self.console.save('valorant',{'human_motion':{'enabled':True}})
+        self.assertEqual(got['human_motion'],{'enabled':True})
+        self.assertIn('--human-motion',models.launch_command(got,args))
+        with self.assertRaises(ValueError):
+            self.console.save('cs2',{'human_motion':{'enabled':True}})
+        with self.assertRaises(ValueError):
+            self.console.save('delta-force',{'human_motion':{'enabled':True}})
+        with self.assertRaises(ValueError):
+            self.console.save('valorant',{'human_motion':{'enabled':'yes'}})
+
+    def test_spray_body_save_and_launch(self):
+        from types import SimpleNamespace
+        import models
+        shutil.copy2(ROOT/'profiles/valorant.json',self.root/'profiles/valorant.json')
+        got=self.console.save('valorant',{'tracking':{'spray_body_enabled':True,'spray_body_shots':4,'spray_body_y_percent':50}})
+        self.assertTrue(got['tracking']['spray_body_enabled'])
+        self.assertEqual(got['tracking']['spray_body_shots'],4)
+        self.assertEqual(got['tracking']['spray_body_y_percent'],50)
+        args=SimpleNamespace(profile='valorant',mode='hidg',preview=False,passthrough=False,
+                             max_frames=0,telemetry=None,collect=None,video=None,mouse=None)
+        cmd=models.launch_command(got,args)
+        self.assertIn('--spray-body',cmd)
+        self.assertEqual(cmd[cmd.index('--spray-body-classes')+1],'0')
+        with self.assertRaises(ValueError):
+            self.console.save('valorant',{'tracking':{'spray_body_shots':0}})
+
+    def test_obs_capture_save_isolates_source_tuning_from_camera(self):
+        shutil.copy2(ROOT/'profiles/valorant.json',self.root/'profiles/valorant.json')
+        cam=self.console.save('valorant',{
+            'capture':{'source':'camera'},
+            'delay_ms':39.3,
+            'speed':[254,253],
+            'ads_speed':[254,253],
+            'control':{'response_scale':0.9,'integral_cap_scale':0.15},
+        })
+        obs=self.console.save('valorant',{
+            'capture':{'source':'obs','obs':{'port':18805,'codec':'h264','fps':120}},
+            'delay_ms':26.0,
+            'speed':[240,240],
+        })
+        self.assertEqual(obs['capture']['source'],'obs')
+        self.assertEqual(obs['capture']['obs'],{'port':18805,'codec':'h264','fps':120})
+        self.assertEqual(obs['delay_ms'],26.0)
+        self.assertEqual(obs['source_tuning']['camera']['delay_ms'],39.3)
+        self.assertEqual(obs['source_tuning']['camera']['speed'],[254,253])
+        self.assertEqual(obs['source_tuning']['obs']['delay_ms'],26.0)
+        self.assertEqual(obs['source_tuning']['obs']['speed'],[240,240])
+        restored_cam=self.console.save('valorant',{'capture':{'source':'camera'}})
+        self.assertEqual(restored_cam['delay_ms'],39.3)
+        self.assertEqual(restored_cam['speed'],[254,253])
+        restored_obs=self.console.save('valorant',{'capture':{'source':'obs'}})
+        self.assertEqual(restored_obs['delay_ms'],26.0)
+        self.assertEqual(restored_obs['speed'],[240,240])
+        with self.assertRaises(ValueError):
+            self.console.save('valorant',{'capture':{'obs':{'codec':'av1'}}})
 
 
 if __name__=='__main__':unittest.main()

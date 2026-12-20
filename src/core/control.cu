@@ -13,6 +13,7 @@
 // ============================================================================
 
 #include "core/control.h"
+#include "core/human_motion.h"
 
 #include <algorithm>
 #include <chrono>
@@ -68,10 +69,12 @@ void law_tick(const LawIn& in, LawOut& out) {
     static bool last_ads=false;
     static bool had_recoil_reference=false;
     static bool hip_latched=false, previous_middle=true;
+    static HumanMotionShaper human_shaper;
     bool tracking=false;
     bool hip_continuous=false;
     bool hip_has_target=false;
     bool derivative_active=false;
+    bool human_active=false;
 
     auto now=std::chrono::steady_clock::now();
     bool left=in.btns&LEFT_KEY, right=in.btns&RIGHT_KEY, side=in.btns&SIDE_KEY;
@@ -90,6 +93,13 @@ void law_tick(const LawIn& in, LawOut& out) {
     // 账本→像素比例 (逐轴有效增益) 与账本来源都随输出模式 (io/pad_output.h):
     //   hid 的 px/count = s_hid_now, pad 的是有效满偏屏速换算
     const LedgerPxScale sc=own_motion_scale();
+    static bool last_auto_fire_down=false;
+    const bool auto_fire_now=g_auto_fire_accepted.load();
+    if(!in.pad&&g_human_motion_enabled.load()){
+        human_shaper.observe_physical(in.real_x*sc.x,in.real_y*sc.y,TICK_MS);
+        if(auto_fire_now&&!last_auto_fire_down)human_shaper.notify_click();
+    }
+    last_auto_fire_down=auto_fire_now;
 
     // hid 标定: 状态机 (io/calib_run.cu) 双侧键长按触发, 激励期独占注入
     CalFrame cal;
@@ -128,9 +138,9 @@ void law_tick(const LawIn& in, LawOut& out) {
         tracking=aiming;
         if (in.pad) out.gate=aiming;                 // 注入门 = 触发保持窗 (接管开关已在上方分流)
         if (aiming) {
-            float px,py,vx,vy,le,cs;bool valid;
+            float px,py,vx,vy,le,cs;bool valid,velocity_trusted=false;
             std::chrono::steady_clock::time_point tp;
-            float ax_e,ay_e,last_dt,last_alpha,last_beta,ballistic_lift,tracking_lead,reticle_x,reticle_y;
+            float ax_e,ay_e,last_dt,last_alpha,last_beta,ballistic_lift,tracking_lead,reticle_x,reticle_y,box_w=0;
             uint64_t epoch;
             SourceStamp source;
             { std::lock_guard<std::mutex> lk(g_target.mtx);
@@ -140,6 +150,7 @@ void law_tick(const LawIn& in, LawOut& out) {
               ballistic_lift=ads?g_target.fire.ballistic_lift:0;
               tracking_lead=ads?g_target.fire.tracking_lead:0;
               reticle_x=g_target.fire.reticle_x;reticle_y=g_target.fire.reticle_y;
+              box_w=g_target.fire.w;velocity_trusted=g_target.fire.velocity_trusted;
               valid=g_target.valid&&g_target.fire.ballistic_selection==g_ballistic_selection.load()&&
                   (!hip_continuous||g_target.fire.enemy)&&
                   (!g_target.ads_only||ads)&&source_fresh(source,g_pc_source_epoch.load(),
@@ -184,10 +195,14 @@ void law_tick(const LawIn& in, LawOut& out) {
                 float eps_y=ay_e*last_dt*(last_alpha/b-0.5f);
                 float vffx=vx+eps_x, vffy=vy+eps_y;
                 float W=(float)age+Lc;
-                const float measurement_x=px+vffx*W+0.5f*ax_e*W*W-ifx;
+                const float lookahead_x=bounded_lookahead(vffx,box_w,velocity_trusted);
+                const float measurement_x=px+vffx*W+0.5f*ax_e*W*W+lookahead_x-ifx;
                 const float measurement_y=py+vffy*W+0.5f*ay_e*W*W-ify;
-                float ex=measurement_x-reference.x/source.pixels_per_unit-reticle_x+tracking_lead;
-                float ey=measurement_y-reference.y/source.pixels_per_unit-reticle_y-ballistic_lift;
+                float human_ox=0, human_oy=0;
+                const bool use_human=!in.pad&&g_human_motion_enabled.load();
+                if(use_human)human_shaper.aim_offset(human_ox,human_oy);
+                float ex=measurement_x-reference.x/source.pixels_per_unit-reticle_x+tracking_lead+human_ox;
+                float ey=measurement_y-reference.y/source.pixels_per_unit-reticle_y-ballistic_lift+human_oy;
                 float r=std::hypot(ex,ey);
                 float L=std::max(1.0f,le);
                 float response=response_preference(ads,g_response_scale.load(),g_hip_response_scale.load());
@@ -247,20 +262,47 @@ void law_tick(const LawIn& in, LawOut& out) {
                 const float strength=g_aim_output_scale.load();
                 float vcx=strength*std::clamp(vx_u,-out_max_x,out_max_x);
                 float vcy=strength*std::clamp(vy_u,-out_max_y,out_max_y);
+                if(use_human){
+                    human_shaper.shape(vcx,vcy,ex,ey,out_max_x,out_max_y,epoch,TICK_MS);
+                    if(human_shaper.in_onset_pause()){int_x=int_y=0;}
+                    human_active=true;
+                }
                 if (in.pad) { out.vx=vcx; out.vy=vcy; }   // 缝合: pad 交付期望速度
                 else {
                     // hid 落点: 每轴有效 s = 基数×100/spd_axis — 调大 spd = s 变小
                     //   = 发更多 counts = 更快; 与账本→像素换算同一口径
                     rem_x+=vcx*TICK_MS/sc.x; rem_y+=vcy*TICK_MS/sc.y;
-                    int sx=std::clamp((int)std::trunc(rem_x),-120,120);
-                    int sy=std::clamp((int)std::trunc(rem_y),-120,120);
-                    rem_x-=sx;rem_y-=sy; fx+=sx;fy+=sy;
+                    int sx=0, sy=0;
+                    if(use_human){
+                        human_shaper.quantize(rem_x,rem_y,sx,sy);
+                    } else {
+                        sx=std::clamp((int)std::trunc(rem_x),-120,120);
+                        sy=std::clamp((int)std::trunc(rem_y),-120,120);
+                        rem_x-=sx;rem_y-=sy;
+                    }
+                    fx+=sx;fy+=sy;
                 }
-            } else { rem_x=rem_y=0; int_x=int_y=0; }
+            } else {
+                int_x=int_y=0;
+                if(!in.pad&&g_human_motion_enabled.load()){
+                    const float max_v=g_max_v.load();
+                    const float out_lim=g_aim_output_limit.load();
+                    const float lim=out_lim>0?out_lim:max_v;
+                    float vcx=0,vcy=0;
+                    if(human_shaper.coast(vcx,vcy,lim,lim,TICK_MS)){
+                        human_active=true;
+                        rem_x+=vcx*TICK_MS/sc.x; rem_y+=vcy*TICK_MS/sc.y;
+                        int sx=0, sy=0;
+                        human_shaper.quantize(rem_x,rem_y,sx,sy);
+                        fx+=sx;fy+=sy;
+                    } else { rem_x=rem_y=0; }
+                } else { rem_x=rem_y=0; }
+            }
         } else { rem_x=rem_y=0; int_x=int_y=0; }
     }
 
     derivative_ready=derivative_active;
+    if(!human_active)human_shaper.reset();
     g_hip_continuous.store(hip_continuous);
     if(in.middle_hip_toggle){
         auto status=HipTrackStatus::Disabled;

@@ -1,9 +1,10 @@
 param(
-    [ValidateSet('Run','Install','Start','Stop','Uninstall','Status','Doctor')][string]$Action = 'Status',
+    [ValidateSet('Run','Install','Start','Stop','Uninstall','Status','Doctor','RegisterProtocol','UnregisterProtocol')][string]$Action = 'Status',
     [int]$Fps = 240,
     [string]$NanoHost = '192.168.55.1',
     [string]$Monitor = 'auto',
     [switch]$WithRadar,
+    [switch]$ExitOnCamera,
     # Registration target. The scripts are copied here and every path handed to
     # the task service points inside it, so no registered command line or working
     # directory names the source tree.
@@ -68,6 +69,32 @@ function Resolve-ClientPython {
     return @{ Py = $venvPy; Pyw = $venvPyw; Kind = 'venv' }
 }
 
+function Stop-TasksAndWait {
+    param([string[]]$Names)
+    foreach ($name in $Names) {
+        if (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue) {
+            Stop-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
+        }
+    }
+    for ($attempt = 0; $attempt -lt 25; $attempt++) {
+        $stillRunning = $false
+        foreach ($name in $Names) {
+            $t = Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
+            if ($t -and $t.State -eq 'Running') { $stillRunning = $true; break }
+        }
+        if (-not $stillRunning) { break }
+        Start-Sleep -Milliseconds 200
+    }
+}
+
+function Copy-WithRetry {
+    param([string]$Source, [string]$Destination)
+    for ($attempt = 0; $attempt -lt 20; $attempt++) {
+        try { Copy-Item -LiteralPath $Source -Destination $Destination -Force; return }
+        catch { if ($attempt -eq 19) { throw }; Start-Sleep -Milliseconds 250 }
+    }
+}
+
 function Build-NativeFilterIfPossible {
     $srcFilter = Join-Path $taskRoot 'src/io/pc_filter.cpp'
     $srcDll = Join-Path $taskRoot 'scripts/test/pc_filter_dll.cpp'
@@ -81,17 +108,7 @@ function Build-NativeFilterIfPossible {
     $filterDll = Join-Path $outDir 'pc_filter.dll'
     & $compiler.Source -O3 -std=c++17 -shared -static-libgcc -static-libstdc++ "-I$taskRoot/src" $srcDll $srcFilter -o $filterBuild
     if ($LASTEXITCODE -ne 0) { throw 'Native filter build failed.' }
-    $existingTask = Get-ScheduledTask -TaskName $senderTask -ErrorAction SilentlyContinue
-    if ($existingTask) { Stop-ScheduledTask -TaskName $senderTask -ErrorAction SilentlyContinue }
-    try {
-        for ($attempt = 0; $attempt -lt 20; $attempt++) {
-            try { Copy-Item -LiteralPath $filterBuild -Destination $filterDll -Force; break }
-            catch { if ($attempt -eq 19) { throw }; Start-Sleep -Milliseconds 250 }
-        }
-    } catch {
-        if ($existingTask) { Start-ScheduledTask -TaskName $senderTask -ErrorAction SilentlyContinue }
-        throw
-    }
+    Copy-WithRetry -Source $filterBuild -Destination $filterDll
 }
 
 # The sender imports these modules from its own directory; the native filter is
@@ -105,19 +122,28 @@ function Resolve-DeployRoot {
     foreach ($name in $senderScripts) {
         $source = Join-Path $taskRoot "scripts/$name"
         if (Test-Path -LiteralPath $source) {
-            Copy-Item -LiteralPath $source -Destination (Join-Path $Root "scripts/$name") -Force
+            Copy-WithRetry -Source $source -Destination (Join-Path $Root "scripts/$name")
         }
     }
     $filterSource = Join-Path $taskRoot 'build/pc-input/pc_filter.dll'
     if (Test-Path -LiteralPath $filterSource) {
         New-Item -ItemType Directory -Force -Path (Join-Path $Root 'build/pc-input') | Out-Null
-        Copy-Item -LiteralPath $filterSource -Destination (Join-Path $Root 'build/pc-input/pc_filter.dll') -Force
+        Copy-WithRetry -Source $filterSource -Destination (Join-Path $Root 'build/pc-input/pc_filter.dll')
     }
     # A portable bundle carries its own runtime, which is copied with it; a
     # development virtual environment stays where it is and is used in place.
     $portable = Join-Path $taskRoot 'python'
     if (Test-Path -LiteralPath $portable) {
-        Copy-Item -LiteralPath $portable -Destination $Root -Recurse -Force
+        $dstPython = Join-Path $Root 'python'
+        if ([IO.Path]::GetFullPath($portable) -ne [IO.Path]::GetFullPath($dstPython)) {
+            if (Test-Path -LiteralPath $dstPython) {
+                for ($attempt = 0; $attempt -lt 20; $attempt++) {
+                    try { Remove-Item -LiteralPath $dstPython -Recurse -Force; break }
+                    catch { if ($attempt -eq 19) { throw }; Start-Sleep -Milliseconds 250 }
+                }
+            }
+            Copy-Item -LiteralPath $portable -Destination $dstPython -Recurse -Force
+        }
     }
     return $Root
 }
@@ -151,7 +177,9 @@ switch ($Action) {
             if ($WithRadar -and (Test-Path -LiteralPath $radarScript)) {
                 $radarProc = Start-Process -FilePath $rt.Pyw -ArgumentList @('-E', '-s', $radarScript, '--host', "$NanoHost`:8765") -WorkingDirectory $taskRoot -PassThru
             }
-            & $rt.Py -E -s $captureScript --fps $Fps --host $NanoHost --monitor $Monitor
+            $runArgs = @('-E', '-s', $captureScript, '--fps', "$Fps", '--host', $NanoHost, '--monitor', $Monitor, '--single-instance')
+            if ($ExitOnCamera) { $runArgs += '--exit-on-camera' }
+            & $rt.Py @runArgs
         } finally {
             if ($radarProc -and -not $radarProc.HasExited) {
                 Stop-Process -Id $radarProc.Id -Force -ErrorAction SilentlyContinue
@@ -160,13 +188,13 @@ switch ($Action) {
     }
     'Install' {
         $rt = Resolve-ClientPython -AllowBootstrap
-        Build-NativeFilterIfPossible
+        Stop-TasksAndWait -Names (@($senderTask, $radarTask) + $legacyTasks)
         foreach ($legacy in $legacyTasks) {
             if (Get-ScheduledTask -TaskName $legacy -ErrorAction SilentlyContinue) {
-                Stop-ScheduledTask -TaskName $legacy -ErrorAction SilentlyContinue
                 Unregister-ScheduledTask -TaskName $legacy -Confirm:$false
             }
         }
+        Build-NativeFilterIfPossible
         $root = Resolve-DeployRoot $DeployRoot
         $deployPythonw = Join-Path $root 'python/pythonw.exe'
         $exe = if (Test-Path -LiteralPath $deployPythonw) { $deployPythonw } else { $rt.Pyw }
@@ -200,9 +228,10 @@ switch ($Action) {
         }
     }
     'Uninstall' {
-        foreach ($name in @($senderTask, $radarTask)) {
+        $allTasks = @($senderTask, $radarTask) + $legacyTasks
+        Stop-TasksAndWait -Names $allTasks
+        foreach ($name in $allTasks) {
             if (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue) {
-                Stop-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
                 Unregister-ScheduledTask -TaskName $name -Confirm:$false
                 Write-Host "Removed scheduled task: $name"
             }
@@ -224,7 +253,34 @@ switch ($Action) {
     }
     'Doctor' {
         $rt = Resolve-ClientPython
-        & $rt.Py -E -s (Join-Path $taskRoot 'scripts/pc_doctor.py') --host $NanoHost
+        $doctorArgs = @('-E', '-s', (Join-Path $taskRoot 'scripts/pc_doctor.py'), '--host', $NanoHost)
+        $deployStatus = Join-Path $DeployRoot 'build/pc-input/sender-status.json'
+        if ((Get-ScheduledTask -TaskName $senderTask -ErrorAction SilentlyContinue) -or (Test-Path -LiteralPath $deployStatus)) {
+            $doctorArgs += @('--status-file', $deployStatus)
+        }
+        & $rt.Py @doctorArgs
         exit $LASTEXITCODE
+    }
+    'RegisterProtocol' {
+        $rt = Resolve-ClientPython -AllowBootstrap
+        $captureScript = Join-Path $taskRoot 'scripts/pc_capture.py'
+        $protoKey = 'HKCU:\Software\Classes\displaylink'
+        New-Item -Path "$protoKey\shell\open\command" -Force | Out-Null
+        Set-ItemProperty -Path $protoKey -Name '(Default)' -Value 'URL:DisplayLink Capture Protocol'
+        Set-ItemProperty -Path $protoKey -Name 'URL Protocol' -Value ''
+        # Intentionally omit %1 so arbitrary URI parameters cannot inject arguments.
+        $cmd = "`"$($rt.Pyw)`" -E -s `"$captureScript`" --fps $Fps --host $NanoHost --monitor $Monitor --exit-on-camera --single-instance"
+        Set-ItemProperty -Path "$protoKey\shell\open\command" -Name '(Default)' -Value $cmd
+        Write-Host "Registered passive URI protocol displaylink:// -> $cmd"
+        Write-Host "Zero background processes when idle; exits automatically when Nano switches to capture card mode."
+    }
+    'UnregisterProtocol' {
+        $protoKey = 'HKCU:\Software\Classes\displaylink'
+        if (Test-Path -LiteralPath $protoKey) {
+            Remove-Item -LiteralPath $protoKey -Recurse -Force
+            Write-Host "Removed URI protocol registration: displaylink://"
+        } else {
+            Write-Host "URI protocol displaylink:// is not registered."
+        }
     }
 }

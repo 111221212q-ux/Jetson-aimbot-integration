@@ -124,11 +124,16 @@
     "inset": 0,
     "confirm_frames": 3,
     "hip_enabled": true,
-    "burst_wait_ms": 400
+    "burst_wait_ms": 400,
+    "crouch_before_fire": true,
+    "crouch_lead_ms": 80
   },
   "tracking": {
     "fast_association": true,
     "middle_hip_toggle": true
+  },
+  "human_motion": {
+    "enabled": true
   },
   "calibration": {
     "scene": "VALORANT · PC 416→416 自动标定",

@@ -96,14 +96,14 @@ def write_launchers(stage: Path):
             '@echo off\r\n'
             'chcp 65001 >nul\r\n'
             'title 显示串流客户端\r\n'
-            'powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\\pc_client.ps1" -Action Run\r\n'
+            'powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\\pc_client.ps1" -Action Run -WithRadar\r\n'
             'pause\r\n'
         ),
         '2-安装开机自启.bat': (
             '@echo off\r\n'
             'chcp 65001 >nul\r\n'
             'title 安装显示串流客户端自启\r\n'
-            'powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\\pc_client.ps1" -Action Install\r\n'
+            'powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\\pc_client.ps1" -Action Install -WithRadar\r\n'
             'pause\r\n'
         ),
         '3-连接诊断.bat': (

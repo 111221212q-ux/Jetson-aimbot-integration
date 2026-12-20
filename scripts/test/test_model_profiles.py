@@ -310,8 +310,21 @@ class Profiles(unittest.TestCase):
     def test_mjpeg_roi_backend_is_explicit_and_boolean(self):
         self.profile["capture"]["mjpeg_roi"]=True
         self.assertIn("--mjpeg-roi",models.launch_command(models.validate_profile(self.profile),self.args))
+        self.profile["capture"]["format"]="NV12"
+        self.assertNotIn("--mjpeg-roi",models.launch_command(models.validate_profile(self.profile),self.args))
+        self.profile["capture"]["format"]="MJPG"
         self.profile["capture"]["mjpeg_roi"]="yes"
         with self.assertRaises(ValueError):models.validate_profile(self.profile)
+
+    def test_416_model_supports_camera_mode_with_cuda_graph(self):
+        self.profile["contract"]["input"]["shape"]=[1,3,416,416]
+        self.profile["capture"].update(source="camera",format="MJPG",fps=50,width=1920,height=1080,mjpeg_roi=True,
+                                       pc={"game":"delta-force","input_size":416,"crop_size":932})
+        cmd=models.launch_command(models.validate_profile(self.profile),self.args)
+        self.assertNotIn("--capture-source",cmd)
+        self.assertEqual(cmd[cmd.index("--capture-size")+1],"1920x1080")
+        self.assertIn("--mjpeg-roi",cmd)
+        self.assertIn("--cuda-graph",cmd)
 
     def test_capture_size_is_independent_of_model_input(self):
         self.profile["capture"].update(width=2560,height=1440)
@@ -354,6 +367,136 @@ class Profiles(unittest.TestCase):
                     with self.assertRaises(ValueError):models.validate_profile(self.profile)
         self.profile["control"]={"response_scale":0}
         with self.assertRaises(ValueError):models.validate_profile(self.profile)
+
+    def test_source_tuning_slots_are_validated_independently(self):
+        self.profile["source_tuning"]={
+            "pc":{"delay_ms":21.0,"control":{"response_scale":1.0,"integral_cap_scale":0.15,"feedforward_scale":1.0},
+                  "speed":[180,180],"ads_speed":[220,220]},
+            "camera":{"delay_ms":80.4,"control":{"response_scale":0.7,"hip_response_scale":0.8,"micro_enabled":True,"micro_strength":60},
+                      "speed":[208,260],"ads_speed":[286,357]},
+        }
+        models.validate_profile(self.profile)
+        for bad in (
+            "invalid",
+            {"usb":{"delay_ms":20}},
+            {"camera":{"delay_ms":121}},
+            {"camera":{"delay_ms":-1}},
+            {"camera":{"extra":1}},
+            {"camera":{"speed":[200]}},
+            {"camera":{"speed":[0,200]}},
+            {"camera":{"ads_speed":[200.5,200]}},
+            {"pc":{"control":{"response_scale":0}}},
+            {"pc":{"control":{"micro_strength":101}}},
+        ):
+            self.profile["source_tuning"]=bad
+            with self.assertRaises(ValueError):models.validate_profile(self.profile)
+
+    def test_valorant_and_cs2_pre_fire_crouch_validation_and_cli(self):
+        self.args.mode='hidg'
+        self.profile['auto_fire']={'enabled':True,'observe_only':False,'crouch_before_fire':True,'crouch_lead_ms':95}
+        for name in ('valorant','cs2'):
+            self.args.profile=name
+            cmd=models.launch_command(models.validate_profile(self.profile,name),self.args)
+            self.assertEqual(cmd[cmd.index('--auto-fire-crouch')+1],'95')
+        for other in ('apex','delta-force'):
+            self.args.profile=other
+            cmd=models.launch_command(models.validate_profile(self.profile,other),self.args)
+            self.assertNotIn('--auto-fire-crouch',cmd)
+        self.args.profile='valorant'
+        self.profile['auto_fire']['crouch_before_fire']=False
+        self.assertNotIn('--auto-fire-crouch',models.launch_command(models.validate_profile(self.profile,'valorant'),self.args))
+        self.profile['auto_fire']['crouch_before_fire']=True
+        self.args.mode='sim'
+        self.profile['auto_fire']['observe_only']=True
+        self.assertNotIn('--auto-fire-crouch',models.launch_command(models.validate_profile(self.profile,'valorant'),self.args))
+        for bad in ({'crouch_before_fire':'yes'},{'crouch_lead_ms':-1},{'crouch_lead_ms':501},{'crouch_lead_ms':True},{'crouch_lead_ms':80.5}):
+            self.profile['auto_fire']={'enabled':True,**bad}
+            with self.assertRaises(ValueError):models.validate_profile(self.profile,'valorant')
+
+    def test_valorant_human_motion_validation_and_cli(self):
+        self.args.mode='hidg'
+        self.profile['human_motion']={'enabled':True}
+        self.args.profile='valorant'
+        self.assertIn('--human-motion',models.launch_command(models.validate_profile(self.profile,'valorant'),self.args))
+        for other in ('cs2','apex','delta-force'):
+            self.args.profile=other
+            self.assertNotIn('--human-motion',models.launch_command(models.validate_profile(self.profile,other),self.args))
+        self.args.profile='valorant'
+        self.profile['human_motion']={'enabled':False}
+        self.assertNotIn('--human-motion',models.launch_command(models.validate_profile(self.profile,'valorant'),self.args))
+        self.profile['human_motion']={'enabled':True}
+        self.args.mode='sim'
+        self.assertNotIn('--human-motion',models.launch_command(models.validate_profile(self.profile,'valorant'),self.args))
+        for bad in ('yes',{'enabled':'yes'},{'enabled':1},{'enabled':True,'extra':1}):
+            self.profile['human_motion']=bad
+            with self.assertRaises(ValueError):models.validate_profile(self.profile,'valorant')
+
+    def test_spray_body_validation_and_cli_for_valorant_only(self):
+        self.args.mode='hidg'
+        # Valorant emits --spray-body using active weapon RPM period.
+        val=models.load_profile('valorant')
+        val['tracking']['spray_body_enabled']=True
+        val['tracking']['spray_body_shots']=4
+        val['tracking']['spray_body_y_percent']=50
+        self.args.profile='valorant'
+        cmd=models.launch_command(models.validate_profile(val,'valorant'),self.args)
+        parts=cmd[cmd.index('--spray-body')+1].split()
+        self.assertEqual(parts[0],'4')
+        self.assertEqual(parts[1],'50')
+        self.assertAlmostEqual(float(parts[2]),60000.0/526.5,places=2)
+        self.assertEqual(cmd[cmd.index('--spray-body-classes')+1],'0')
+        self.assertNotIn('--spray-head-classes',cmd)
+        # Non-Valorant games do not emit --spray-body.
+        for other in ('cs2','apex','delta-force'):
+            prof=models.load_profile(other)
+            prof.setdefault('tracking',{})['spray_body_enabled']=True
+            self.args.profile=other
+            self.assertNotIn('--spray-body',models.launch_command(models.validate_profile(prof,other),self.args))
+        # Disabled or sim mode emits no spray-body flags.
+        self.args.profile='valorant'
+        val['tracking']['spray_body_enabled']=False
+        self.assertNotIn('--spray-body',models.launch_command(models.validate_profile(val,'valorant'),self.args))
+        val['tracking']['spray_body_enabled']=True
+        val['auto_fire']['observe_only']=True
+        self.args.mode='sim'
+        self.assertNotIn('--spray-body',models.launch_command(models.validate_profile(val,'valorant'),self.args))
+        # Reject invalid values and head-only targets when enabled.
+        for bad in ({'spray_body_enabled':'yes'},{'spray_body_shots':0},{'spray_body_shots':101},
+                    {'spray_body_shots':True},{'spray_body_shots':4.5},
+                    {'spray_body_y_percent':-1},{'spray_body_y_percent':101}):
+            p=models.load_profile('valorant')
+            p['tracking'].update(bad)
+            with self.assertRaises(ValueError):models.validate_profile(p,'valorant')
+        no_body=models.load_profile('valorant')
+        no_body['targets']=[{'label':'orb','y_percent':50}]
+        no_body['tracking']['spray_body_enabled']=True
+        with self.assertRaises(ValueError):models.validate_profile(no_body,'valorant')
+
+    def test_obs_center_udp_validation_and_cli(self):
+        self.profile['contract']['input']['shape']=[1,3,416,416]
+        self.profile['capture'].update(source='obs',obs={'port':18805,'codec':'h264','fps':120,'cuda_graph':True})
+        self.profile['source_tuning']={
+            'obs':{'delay_ms':28.5,'control':{'response_scale':1.0},'speed':[254,253],'ads_speed':[254,253]},
+        }
+        cmd=models.launch_command(models.validate_profile(self.profile),self.args)
+        self.assertEqual(cmd[cmd.index('--capture-source')+1],'obs')
+        self.assertEqual(cmd[cmd.index('--obs-port')+1],'18805')
+        self.assertEqual(cmd[cmd.index('--obs-codec')+1],'h264')
+        self.assertEqual(cmd[cmd.index('--obs-crop-size')+1],'416')
+        self.assertEqual(cmd[cmd.index('--capture-size')+1],'416x416')
+        self.assertEqual(cmd[cmd.index('-f')+1],'120')
+        self.assertIn('--cuda-graph',cmd)
+        self.assertNotIn('--mjpeg-roi',cmd)
+        self.profile['capture']['obs'].update(codec='h265',port=19001,fps=240,cuda_graph=False)
+        cmd_hevc=models.launch_command(models.validate_profile(self.profile),self.args)
+        self.assertEqual(cmd_hevc[cmd_hevc.index('--obs-codec')+1],'h265')
+        self.assertEqual(cmd_hevc[cmd_hevc.index('--obs-port')+1],'19001')
+        self.assertEqual(cmd_hevc[cmd_hevc.index('-f')+1],'240')
+        self.assertNotIn('--cuda-graph',cmd_hevc)
+        for bad in ({'port':True},{'port':80},{'port':70000},{'fps':0},{'fps':241},
+                    {'codec':'vp9'},{'cuda_graph':'yes'},{'unknown':1}):
+            self.profile['capture']['obs']=bad
+            with self.assertRaises(ValueError):models.validate_profile(self.profile)
 
 
 if __name__ == "__main__":

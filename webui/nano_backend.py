@@ -17,14 +17,15 @@ sys.path.insert(0,str(ROOT/'scripts'))
 import models
 import recoil
 import nano_fan
+import camera_probe
 
 GAMES={'delta-force':('三角洲行动','DELTA FORCE'), 'cs2':('反恐精英 2','COUNTER-STRIKE 2'),
        'apex':('APEX 英雄','APEX LEGENDS'),'valorant':('无畏契约','VALORANT')}
 UNIT='jetson-aimbot-passthrough.service'
-VARIANTS={'delta-force':['delta-force-yolo26-416','delta-force-yolo26-640','delta-force-yolo26-416-fp16','delta-force-yolo26-640-fp16','delta-force-640','delta-force-1024'],
-          'cs2':['cs2-yolo26s-640','cs2-yolo26s-416','cs2-yolo26s-640-fp16','cs2-yolo26s-416-fp16','cs2-yolo26m-416','cs2-go-hh-yolo11s-640','cs2-legacy640'],
-          'apex':['apex-yolo26m-416','apex-yolo26m-640','apex-yolo26m-416-fp16','apex-yolo26m-640-fp16','apex-yolo11s-640','apex-legacy640'],
-          'valorant':['valorant-yolo26s-640','valorant-yolo26s-416','valorant-yolo26s-640-fp16','valorant-yolo26s-416-fp16','valorant-legacy640']}
+VARIANTS={'delta-force':['delta-force-yolo26-416','delta-force-yolo26-640'],
+          'cs2':['cs2-yolo26s-640','cs2-yolo26s-416'],
+          'apex':['apex-yolo26m-416','apex-yolo26m-640'],
+          'valorant':['valorant-yolo26s-640','valorant-yolo26s-416']}
 
 
 class Console:
@@ -132,6 +133,9 @@ class Console:
         result.update(self.gpu_sample)
         return result
 
+    def camera_state(self):
+        return camera_probe.probe_camera(self.command)
+
     def pc_client_path(self):
         return self.root/'build'/'pc-portable'/'display-link.zip'
 
@@ -210,6 +214,7 @@ class Console:
                 'recoil_baselines':recoil.recoil_library.metadata(),
                 'apex_recoil_baselines':recoil.recoil_library.metadata('apex'),
                 'pipeline':pipeline,'telemetry':self.telemetry(),'fan':nano_fan.fan_state(self.command),
+                'camera':self.camera_state(),
                 'pc_client':self.pc_client_info(),
                 'fps':fps[-1] if fps else None,'logs':log,
                 'mouse':{'id':(f"{current['idVendor']}:{current['idProduct']}" if current else None),
@@ -219,10 +224,35 @@ class Console:
     def save(self,game,changes):
         p=deepcopy(self.profile(game))
         previous_labels=set(p['labels'])
+        previous_source=p.get('capture',{}).get('source','camera')
+        previous_delay=p['delay_ms']
+        previous_control=deepcopy(p.get('control',{}))
+        previous_speed=list(p.get('speed',[100,100]))
+        previous_ads_speed=list(p.get('ads_speed',[100,100]))
         switching=False;candidate=None
         allowed={'confidence','fov','delay_ms','speed','ads_speed','aim_key','control','targets','preprocess','model_variant','tracking','auto_fire','capture','recoil'}
         if game=='delta-force':allowed.add('auto_flash')
+        if game=='valorant':allowed.add('human_motion')
         if not isinstance(changes,dict) or set(changes)-allowed:raise ValueError('配置包含不可修改字段')
+        next_source=changes.get('capture',{}).get('source',previous_source) if isinstance(changes.get('capture'),dict) else previous_source
+        source_switched=next_source in ('camera','pc','obs') and next_source!=previous_source
+        source_tuning=deepcopy(p.get('source_tuning') or {})
+        tuning_keys=('delay_ms','control','speed','ads_speed')
+        track_source_tuning=source_switched or 'source_tuning' in p or any(k in changes for k in tuning_keys)
+        if track_source_tuning:
+            source_tuning[previous_source]={'delay_ms':previous_delay,'control':deepcopy(previous_control),
+                                            'speed':list(previous_speed),'ads_speed':list(previous_ads_speed)}
+        if source_switched:
+            target_slot=source_tuning.get(next_source)
+            if isinstance(target_slot,dict):
+                if 'delay_ms' not in changes and 'delay_ms' in target_slot:
+                    p['delay_ms']=target_slot['delay_ms']
+                if 'control' in target_slot:
+                    p['control']=deepcopy(target_slot['control'])
+                if 'speed' not in changes and 'speed' in target_slot:
+                    p['speed']=list(target_slot['speed'])
+                if 'ads_speed' not in changes and 'ads_speed' in target_slot:
+                    p['ads_speed']=list(target_slot['ads_speed'])
         if 'model_variant' in changes:
             variant=changes['model_variant']
             if variant not in VARIANTS[game]:raise ValueError('不允许跨游戏选择模型')
@@ -236,11 +266,14 @@ class Console:
         for key,value in changes.items():
             if key=='recoil':p[key]=recoil.merge(p.get(key),value)
             elif key=='capture':
-                if not isinstance(value,dict) or set(value)-{'source','pc'}:raise ValueError('采集设置包含不可修改字段')
+                if not isinstance(value,dict) or set(value)-{'source','pc','camera_mode','obs'}:raise ValueError('采集设置包含不可修改字段')
                 if 'pc' in value and not isinstance(value['pc'],dict):raise ValueError('电脑采集参数必须是对象')
-                p['capture']={**p['capture'],**{k:v for k,v in value.items() if k!='pc'},
+                if 'obs' in value and not isinstance(value['obs'],dict):raise ValueError('OBS 采集参数必须是对象')
+                p['capture']={**p['capture'],**{k:v for k,v in value.items() if k not in ('pc','camera_mode','obs')},
                               'pc':{**p['capture'].get('pc',{}),**value.get('pc',{}),'game':game}}
-            elif key in ('control','auto_fire','auto_flash','tracking') and isinstance(value,dict):p[key]={**p.get(key,{}),**value}
+                if 'obs' in value or 'obs' in p['capture']:
+                    p['capture']['obs']={**p['capture'].get('obs',{}),**value.get('obs',{})}
+            elif key in ('control','auto_fire','auto_flash','human_motion','tracking') and isinstance(value,dict):p[key]={**p.get(key,{}),**value}
             elif key!='model_variant':p[key]=value
         if candidate is not None:
             size,crop,_=models.profile_geometry(candidate)
@@ -250,12 +283,23 @@ class Console:
             elif p['capture'].get('source')=='pc' and current_pc.get('input_size',640)==size:
                 crop=current_pc.get('crop_size',crop)
             p['capture']['pc']={**p['capture'].get('pc',{}),'input_size':size,'crop_size':crop}
-            if size==416:
-                if changes.get('capture',{}).get('source')=='camera':raise ValueError('416模式需要电脑抓屏')
-                p['capture']['source']='pc';p['preprocess']='crop'
+            if size==416 and p['capture'].get('source')=='pc':
+                p['preprocess']='crop'
+        requested_camera_mode=changes.get('capture',{}).get('camera_mode') if isinstance(changes.get('capture'),dict) else None
+        if requested_camera_mode is not None:
+            pc=p['capture'].get('pc',{})
+            if p['capture'].get('source')=='camera' and pc.get('crop_size')==1280 and 'crop_size' not in changes['capture'].get('pc',{}):pc['crop_size']=640
+            cam=self.camera_state()
+            if not cam.get('ready'):raise ValueError('未检测到 USB 采集卡，请确认采集卡已接入 Nano 的 USB 口')
+            chosen=camera_probe.find_mode(cam.get('modes'),cam.get('device'),requested_camera_mode)
+            if not chosen:raise ValueError('当前采集卡不支持所选采集模式')
+            p['capture']={**p['capture'],**chosen,'cuda_graph':p['capture'].get('cuda_graph',True)}
         elif changes.get('capture',{}).get('source')=='camera':
             pc=p['capture'].get('pc',{})
             if pc.get('crop_size')==1280 and 'crop_size' not in changes['capture'].get('pc',{}):pc['crop_size']=640
+            cam=self.camera_state()
+            if cam.get('ready') and cam.get('selected'):
+                p['capture']={**p['capture'],**cam['selected'],'cuda_graph':p['capture'].get('cuda_graph',True)}
         if p['capture'].get('source')=='pc':
             pc=p['capture'].get('pc',{})
             requested_pc=changes.get('capture',{}).get('pc',{})
@@ -276,6 +320,11 @@ class Console:
             for target in candidate['targets']:
                 if target.get('ads_only') and not any(t['label']==target['label'] for t in p['targets']):
                     p['targets'].append(deepcopy(target))
+        active_source=p.get('capture',{}).get('source','camera')
+        if track_source_tuning:
+            source_tuning[active_source]={'delay_ms':p['delay_ms'],'control':deepcopy(p.get('control',{})),
+                                          'speed':list(p['speed']),'ads_speed':list(p['ads_speed'])}
+            p['source_tuning']=source_tuning
         models.validate_profile(p,game)
         if len(p['targets'])>len(p['labels']):raise ValueError('目标类别不合法')
         for target in p['targets']:
@@ -344,6 +393,40 @@ class Console:
                     if recoil.recoil_library.baseline_game(baseline)!=game:raise ValueError('武器基准与游戏不匹配')
                     weapon['baseline_id']=baseline
                 return {'curves':{axis:recoil.weights(weapon,axis) for axis in ('vertical','horizontal')}}
+            if action=='capture_mode':
+                mode=request.get('mode')
+                if mode not in ('camera','pc'):raise ValueError('不支持的画面来源模式')
+                camera_mode=request.get('camera_mode')
+                cam=self.camera_state() if mode=='camera' else None
+                if mode=='camera' and not cam.get('ready'):
+                    raise ValueError('未检测到 USB 采集卡，请确认采集卡已接入 Nano 的 USB 口')
+                if mode=='camera' and camera_mode is not None:
+                    if not camera_probe.find_mode(cam.get('modes'),cam.get('device'),camera_mode):
+                        raise ValueError('当前采集卡不支持所选采集模式')
+                old=self.service()
+                saved=[]
+                for key in GAMES:
+                    if not self.path(key).is_file():continue
+                    previous=self.profile(key)
+                    capture_change={'source':mode}
+                    if mode=='camera' and camera_mode is not None:
+                        capture_change['camera_mode']=camera_mode
+                    if mode=='pc' and previous.get('preprocess')!='crop':
+                        self.save(key,{'capture':capture_change,'preprocess':'crop'})
+                    else:
+                        self.save(key,{'capture':capture_change})
+                    saved.append((key,previous))
+                if old.get('running') and old.get('game'):
+                    try:self.launch(old['game'],old['assistance'])
+                    except Exception:
+                        for key,previous in saved:
+                            path=self.path(key);models.atomic_json(path,previous)
+                            if hasattr(os,'chown'):
+                                owner=path.parent.stat();os.chown(path,owner.st_uid,owner.st_gid)
+                        try:self.launch(old['game'],old['assistance'])
+                        except Exception:pass
+                        raise
+                return {'ok':True,'mode':mode,'games':[k for k,_ in saved],'camera':cam}
             if action=='save':return {'profile':self.save(game,request.get('changes'))}
             if action in ('apply','switch','start'):
                 old=self.service()

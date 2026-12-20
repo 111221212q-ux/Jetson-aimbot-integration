@@ -23,6 +23,8 @@ struct CaptureOptions {
     std::string source="camera",pc_bind="192.168.55.1";
     int pc_port=18804,pc_desktop_width=2560,pc_desktop_height=1440,pc_game_code=1,pc_crop_size=640;
     float pc_max_age_ms=40,pc_coordinate_scale=1;
+    std::string obs_bind="192.168.55.1",obs_codec="h264";
+    int obs_port=18805,obs_crop_size=0;
     bool cuda_graph=false;
     std::string reticle_engine;
     float reticle_threshold=0;
@@ -51,6 +53,10 @@ struct CaptureOptions {
     int source_width=1920,source_height=1080;
     bool mjpeg_roi=false;
     bool fast_association=false;
+    bool spray_body_enabled=false;
+    float spray_body_y_percent=50.0f;
+    std::vector<int> spray_body_classes;
+    std::vector<int> spray_head_classes;
     int support_head_class=-1,support_body_class=-1;
     TrackingLeadConfig tracking_lead;
     std::string calib_profile;

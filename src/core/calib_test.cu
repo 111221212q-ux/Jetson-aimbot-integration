@@ -582,6 +582,92 @@ int main() {
         ::unlink(path.c_str());
     }
 
+    std::cout << "[7] HID 逐轴 XY 灵敏度自动标定与坐标换算\n";
+    {
+        CHECK(cal_speed_from_ppc(0.48f, 1.0f) == 208, "1080p 采集卡 X 换算: 0.48 px/count → spd=208");
+        CHECK(cal_speed_from_ppc(0.385f, 1.0f) == 260, "1080p 采集卡 Y 换算: 0.385 px/count → spd=260");
+        CHECK(cal_speed_from_ppc(0.64f, 1440.0f / 1080.0f) == 208,
+              "2K PC 抓屏坐标缩放换算: 0.64/(4/3)=0.48 → spd=208");
+        CHECK(cal_speed_from_ppc(0.0f, 1.0f) == 0 && cal_speed_from_ppc(-0.5f, 1.0f) == 0,
+              "非法 px/count 返回 0 (不写回)");
+
+        // 真实按 counts 驱动的 HID 闭环: 50fps 采集卡, 真值 X=0.48 / Y=0.385 px/count,
+        // 分别在普通视角 (ads=false) 与开镜态 (ads=true) 各跑一轮。
+        for (int is_ads = 0; is_ads <= 1; ++is_ads) {
+            g_aim_enabled.store(false);
+            for (int i = 0; i < 3; ++i) cal_step(CAL_MODE_HID, 0, 50, at_ms(0));
+            g_aim_enabled.store(true);
+            g_ads_down.store(is_ads != 0);
+            g_spd_x.store(200); g_spd_y.store(200);
+            g_ads_spd_x.store(200); g_ads_spd_y.store(200);
+            g_calib_done.store(0); g_calib_collect.store(false); g_calib_request.store(false);
+
+            const double s_true[2] = {is_ads ? 0.35 : 0.48, is_ads ? 0.28 : 0.385};
+            const double L_true = 67.5;
+            const double dt = 20.0; // 50fps
+            std::deque<CalibSample> hist;
+            const size_t hist_max = (size_t)cal_hist_frames(CAL_MODE_HID, 50);
+            std::vector<double> dx_world, dy_world;
+            dx_world.reserve(60000); dy_world.reserve(60000);
+            double ax = 0.0, ay = 0.0, next_s = 0.0, last_ts = -1.0;
+            bool ran = false;
+            CalResult r;
+            for (int tick = 0; tick < 40000 && !ran; ++tick) {
+                const double t = (double)tick;
+                uint16_t btns = (tick < 5000) ? (uint16_t)BOTH_SIDE_KEYS : 0;
+                if (is_ads) btns |= (uint16_t)RIGHT_KEY;
+                const CalStep st = cal_step(CAL_MODE_HID, btns, 50, at_ms(t));
+                ax += (double)st.cx * s_true[0];
+                ay += (double)st.cy * s_true[1];
+                dx_world.push_back(ax); dy_world.push_back(ay);
+                auto sample_at = [&](const std::vector<double>& w, double tau) -> double {
+                    if (tau <= 0) return 0.0;
+                    if (tau >= (double)w.size()) return w.back();
+                    const size_t i0 = (size_t)std::floor(tau);
+                    const size_t i1 = std::min(i0 + 1, w.size() - 1);
+                    const double f = tau - (double)i0;
+                    return w[i0] * (1.0 - f) + w[i1] * f;
+                };
+                while (t + 1.0 > next_s + 1e-9) {
+                    const double ts = next_s; next_s += dt;
+                    const double ts_prev = (last_ts < 0) ? (ts - dt) : last_ts;
+                    CalibSample s;
+                    s.t = at_ms(ts); s.dt_ms = (float)((last_ts < 0) ? dt : (ts - last_ts));
+                    last_ts = ts;
+                    s.sx = (float)(sample_at(dx_world, ts - L_true) - sample_at(dx_world, ts_prev - L_true));
+                    s.sy = (float)(sample_at(dy_world, ts - L_true) - sample_at(dy_world, ts_prev - L_true));
+                    s.sx_all = s.sx; s.sy_all = s.sy;
+                    s.ok[0] = s.ok[1] = true; s.resp[0] = s.resp[1] = 0.8f; s.spread[0] = s.spread[1] = 0.2f;
+                    if (g_calib_collect.load()) {
+                        s.slot = cal_note_sample(s);
+                        hist.push_back(s);
+                        if (hist.size() > hist_max) hist.pop_front();
+                    }
+                }
+                if (g_calib_request.exchange(false)) {
+                    r = cal_fit(CAL_MODE_HID, hist, g_cal_win.snapshot(), g_cal_win.ads());
+                    g_calib_done.store(cal_done_code(r));
+                    ran = true;
+                }
+            }
+            const int got_x = cal_speed_from_ppc(r.px_per_count[0], 1.0f);
+            const int got_y = cal_speed_from_ppc(r.px_per_count[1], 1.0f);
+            const int want_x = cal_speed_from_ppc((float)s_true[0], 1.0f);
+            const int want_y = cal_speed_from_ppc((float)s_true[1], 1.0f);
+            printf("     %s闭环: L=%.1fms (真值 %.1f) | X %.4f→%d (真值 %d) | Y %.4f→%d (真值 %d)\n",
+                   is_ads ? "开镜" : "普通", (double)r.l_est, L_true,
+                   (double)r.px_per_count[0], got_x, want_x,
+                   (double)r.px_per_count[1], got_y, want_y);
+            CHECK(ran && r.ok && r.ads == (is_ads != 0),
+                  "HID XY 闭环成功且正确标记普通视角 / 开镜状态");
+            CHECK(r.px_per_count_n[0] == 4 && r.px_per_count_n[1] == 4,
+                  "X/Y 各 4 段正反激励均通过门控");
+            CHECK(std::abs(got_x - want_x) <= 5 && std::abs(got_y - want_y) <= 5,
+                  "自动标定换算出的 X/Y 速度倍率落在真值 ±5 以内");
+        }
+        g_ads_down.store(false);
+    }
+
     std::cout << (g_fail ? "FAILED\n" : "ALL PASS\n");
     return g_fail ? 1 : 0;
 }

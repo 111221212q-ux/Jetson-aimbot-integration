@@ -25,6 +25,12 @@ from pc_geometry import profile_geometry
 TRACKING_LEAD_FIELDS=('lead_body_ms','lead_head_ms','lead_max_ms')
 DEFAULT_BURST_WAIT_MS=300
 DEFAULT_CS2_BURST_WAIT_MS=400
+DEFAULT_CROUCH_LEAD_MS=80
+DEFAULT_SPRAY_BODY_SHOTS=4
+DEFAULT_SPRAY_BODY_Y_PERCENT=50
+DEFAULT_SPRAY_PERIOD_MS=100.0
+SPRAY_BODY_LABELS=('body','enemy','ct_body','t_body')
+SPRAY_HEAD_LABELS=('head','ct_head','t_head')
 CONTROL_SCALE_MAX = 3
 CONTROL_SCALES = (
     ("response_scale", "response", 1),
@@ -46,6 +52,22 @@ def number(value, low, high, field):
         raise ValueError(f"{field} must be between {low} and {high}")
 
 
+def validate_control(control, prefix="control."):
+    if not isinstance(control, dict):
+        raise ValueError(f"{prefix[:-1]} must be an object")
+    if type(control.get('micro_enabled', False)) is not bool:
+        raise ValueError('微辅助开关必须是布尔值')
+    strength = control.get('micro_strength', 50)
+    if type(strength) is not int or not 0 <= strength <= 100:
+        raise ValueError('微辅助力度必须是 0～100 的整数')
+    for key, _, _ in CONTROL_SCALES:
+        for field in (key, "hip_" + key):
+            if field in control:
+                number(control[field], 0, CONTROL_SCALE_MAX, prefix + field)
+                if key == "response_scale" and control[field] == 0:
+                    raise ValueError(f"{prefix}{field} must be positive")
+
+
 def validate_profile(p,game=None):
     if p.get("schema") != 1:
         raise ValueError("Unsupported profile schema")
@@ -65,14 +87,18 @@ def validate_profile(p,game=None):
         raise ValueError('output_format must be raw or end2end')
     tracking=p.get('tracking',{})
     if not isinstance(tracking,dict):raise ValueError('tracking must be an object')
-    for flag in ('fast_association','middle_hip_toggle'):
+    for flag in ('fast_association','middle_hip_toggle','spray_body_enabled'):
         if type(tracking.get(flag,False)) is not bool:raise ValueError('tracking.'+flag+' must be boolean')
+    spray_shots=tracking.get('spray_body_shots',DEFAULT_SPRAY_BODY_SHOTS)
+    if type(spray_shots) is not int or not 1<=spray_shots<=100:
+        raise ValueError('扫射切身体枪数必须是 1～100 的整数')
+    number(tracking.get('spray_body_y_percent',DEFAULT_SPRAY_BODY_Y_PERCENT),0,100,'tracking.spray_body_y_percent')
     for field in TRACKING_LEAD_FIELDS:
         number(tracking.get(field,0),0,1000,'tracking.'+field)
     fire=p.get('auto_fire',{})
-    if not isinstance(fire,dict) or set(fire)-{'enabled','observe_only','allow_ai','hip_enabled','min_confidence','inset','body_scale','confirm_frames','burst_wait_ms'}:
+    if not isinstance(fire,dict) or set(fire)-{'enabled','observe_only','allow_ai','hip_enabled','min_confidence','inset','body_scale','confirm_frames','burst_wait_ms','crouch_before_fire','crouch_lead_ms'}:
         raise ValueError('Invalid auto_fire fields')
-    for key,default in (('enabled',False),('observe_only',True),('allow_ai',False),('hip_enabled',True)):
+    for key,default in (('enabled',False),('observe_only',True),('allow_ai',False),('hip_enabled',True),('crouch_before_fire',False)):
         if type(fire.get(key,default)) is not bool:raise ValueError('auto_fire.'+key+' must be boolean')
     number(fire.get('min_confidence',.7),0,1,'auto_fire.min_confidence')
     number(fire.get('inset',.1),-1,.45,'auto_fire.inset')
@@ -82,6 +108,9 @@ def validate_profile(p,game=None):
     burst_wait=fire.get('burst_wait_ms',DEFAULT_BURST_WAIT_MS)
     if type(burst_wait) is not int or not 0<=burst_wait<=5000:
         raise ValueError('点射回落等待必须是 0～5000 毫秒的整数')
+    crouch_lead=fire.get('crouch_lead_ms',DEFAULT_CROUCH_LEAD_MS)
+    if type(crouch_lead) is not int or not 0<=crouch_lead<=500:
+        raise ValueError('开火前下蹲提前必须是 0～500 毫秒的整数')
     if fire.get('enabled',False) and p.get('aim_key','both')=='fire':
         raise ValueError('自动开火需要瞄准触发按键包含右键')
     flash=p.get('auto_flash',{})
@@ -93,6 +122,11 @@ def validate_profile(p,game=None):
         raise ValueError('自动爆闪高度必须是 1～2160 的整数')
     if type(flash.get('confirm_frames',2)) is not int or not 1<=flash.get('confirm_frames',2)<=10:
         raise ValueError('自动爆闪连续确认帧数必须是 1～10 的整数')
+    human=p.get('human_motion',{})
+    if not isinstance(human,dict) or set(human)-{'enabled'}:
+        raise ValueError('人类操作特征配置字段不合法')
+    if type(human.get('enabled',False)) is not bool:
+        raise ValueError('人类操作特征开关必须是布尔值')
     targets = p.get("targets")
     if not isinstance(targets, list) or not targets:
         raise ValueError("At least one target label is required")
@@ -108,6 +142,8 @@ def validate_profile(p,game=None):
         height=target.get("min_height_px",0)
         if type(height) is not int or not 0<=height<=2160:
             raise ValueError("最小追踪像素高度必须是 0～2160 的整数")
+    if tracking.get('spray_body_enabled',False) and not any(t['label'] in SPRAY_BODY_LABELS for t in targets):
+        raise ValueError('扫射切身体中心模式需要目标列表中包含身体类别')
     if p.get("preprocess") not in ("letterbox", "crop"):
         raise ValueError("preprocess must be letterbox or crop")
     if p.get("aim_key","both") not in ("fire","ads","both","any"):
@@ -115,19 +151,27 @@ def validate_profile(p,game=None):
     number(p.get("confidence"), 0, 1, "confidence")
     number(p.get("fov"), 10, 2000, "fov")
     number(p.get("delay_ms"), 0, 120, "delay_ms")
-    control=p.get("control",{})
-    if not isinstance(control,dict):raise ValueError("control must be an object")
-    if type(control.get('micro_enabled',False)) is not bool:
-        raise ValueError('微辅助开关必须是布尔值')
-    strength=control.get('micro_strength',50)
-    if type(strength) is not int or not 0<=strength<=100:
-        raise ValueError('微辅助力度必须是 0～100 的整数')
-    for key,_,_ in CONTROL_SCALES:
-        for field in (key, "hip_"+key):
-            if field in control:
-                number(control[field],0,CONTROL_SCALE_MAX,"control."+field)
-                if key=="response_scale" and control[field]==0:
-                    raise ValueError(f"control.{field} must be positive")
+    validate_control(p.get("control", {}))
+    source_tuning = p.get("source_tuning")
+    if source_tuning is not None:
+        if not isinstance(source_tuning, dict) or set(source_tuning) - {"camera", "pc", "obs"}:
+            raise ValueError("source_tuning only supports camera, pc and obs slots")
+        for slot_name, slot in source_tuning.items():
+            if not isinstance(slot, dict) or set(slot) - {"delay_ms", "control", "speed", "ads_speed"}:
+                raise ValueError(f"source_tuning.{slot_name} only supports delay_ms, control, speed and ads_speed")
+            if "delay_ms" in slot:
+                number(slot["delay_ms"], 0, 120, f"source_tuning.{slot_name}.delay_ms")
+            if "control" in slot:
+                validate_control(slot["control"], f"source_tuning.{slot_name}.control.")
+            for speed_key in ("speed", "ads_speed"):
+                if speed_key in slot:
+                    pair = slot[speed_key]
+                    if not isinstance(pair, list) or len(pair) != 2:
+                        raise ValueError(f"source_tuning.{slot_name}.{speed_key} requires two integers")
+                    for v in pair:
+                        number(v, 1, 10000, f"source_tuning.{slot_name}.{speed_key}")
+                        if type(v) is not int:
+                            raise ValueError(f"source_tuning.{slot_name}.{speed_key} requires integers")
     for key in ("speed", "ads_speed"):
         if not isinstance(p.get(key), list) or len(p[key]) != 2:
             raise ValueError(f"{key} requires two integers")
@@ -136,7 +180,16 @@ def validate_profile(p,game=None):
             if type(v) is not int:
                 raise ValueError(f"{key} requires integers")
     capture = p.get("capture", {})
-    if capture.get('source','camera') not in ('camera','pc'):raise ValueError('capture.source must be camera or pc')
+    if capture.get('source','camera') not in ('camera','pc','obs'):raise ValueError('capture.source must be camera, pc or obs')
+    obs=capture.get('obs',{})
+    if not isinstance(obs,dict) or set(obs)-{'port','codec','fps','cuda_graph'}:
+        raise ValueError('Invalid capture.obs fields')
+    for key,default,low,high in (('port',18805,1024,65535),('fps',120,1,240)):
+        value=obs.get(key,default)
+        if type(value) is not int:raise ValueError('capture.obs.'+key+' must be integer')
+        number(value,low,high,'capture.obs.'+key)
+    if obs.get('codec','h264') not in ('h264','h265'):raise ValueError('capture.obs.codec must be h264 or h265')
+    if type(obs.get('cuda_graph',True)) is not bool:raise ValueError('capture.obs.cuda_graph must be boolean')
     pc=capture.get('pc',{})
     if not isinstance(pc,dict) or set(pc)-{'port','desktop_width','desktop_height','max_frame_age_ms','nominal_fps','cuda_graph','game','input_size','crop_size'}:
         raise ValueError('Invalid capture.pc fields')
@@ -149,14 +202,14 @@ def validate_profile(p,game=None):
     if type(pc.get('cuda_graph',True)) is not bool:raise ValueError('capture.pc.cuda_graph must be boolean')
     if 'game' in pc and pc['game'] not in ('delta-force','cs2','apex','valorant'):raise ValueError('Invalid PC game')
     size,crop_size,_=profile_geometry(p)
-    if (size,crop_size)!=(640,640) and capture.get('source')!='pc':raise ValueError('该采集模式需要电脑抓屏')
-    if min(pc.get('desktop_width',2560),pc.get('desktop_height',1440))<crop_size:raise ValueError('电脑桌面小于采集裁剪范围')
     if capture.get('source')=='pc':
+        if min(pc.get('desktop_width',2560),pc.get('desktop_height',1440))<crop_size:raise ValueError('电脑桌面小于采集裁剪范围')
         if p.get('preprocess')!='crop' or p.get('contract',{}).get('input',{}).get('shape')!=[1,3,size,size]:
             raise ValueError('电脑输入尺寸必须匹配模型和中心裁剪模式')
         if pc.get('desktop_width',2560)*capture.get('height',1080)!=pc.get('desktop_height',1440)*capture.get('width',1920):
             raise ValueError('电脑与已标定采集画面的宽高比必须一致')
     if type(capture.get("mjpeg_roi",False)) is not bool:raise ValueError("capture.mjpeg_roi must be boolean")
+    if type(capture.get("cuda_graph",True)) is not bool:raise ValueError("capture.cuda_graph must be boolean")
     if capture.get("format") not in ("NV12", "MJPG", "YUY2") or not re.fullmatch(r"/dev/video[0-9]+", capture.get("device", "")):
         raise ValueError("Capture must name /dev/videoN and a supported format")
     number(capture.get("fps"), 1, 240, "capture.fps")
@@ -166,6 +219,11 @@ def validate_profile(p,game=None):
         value=capture.get(key,default)
         if type(value) is not int or value<=0:
             raise ValueError(f"capture.{key} must be a positive integer")
+    if capture.get('source','camera')=='camera':
+        shape=p.get('contract',{}).get('input',{}).get('shape')
+        if isinstance(shape,list) and len(shape)==4 and all(isinstance(v,int) for v in shape[2:]):
+            if shape[2]>capture.get('height',1080) or shape[3]>capture.get('width',1920):
+                raise ValueError('采集卡分辨率小于模型输入尺寸')
     return p
 
 
@@ -266,8 +324,12 @@ def atomic_json(path, data):
 def launch_command(p, args):
     capture = p["capture"]
     pc_input=capture.get('source','camera')=='pc'
+    obs_input=capture.get('source','camera')=='obs'
     pc=capture.get('pc',{})
+    obs=capture.get('obs',{})
     size,crop_size,_=profile_geometry(p)
+    shape=p.get('contract',{}).get('input',{}).get('shape')
+    obs_side=shape[2] if (isinstance(shape,list) and len(shape)==4 and type(shape[2]) is int and shape[2]==shape[3] and shape[2]>0) else size
     recoil_data=recoil.runtime(p.get('recoil'))
     profile_name=getattr(args,'profile','')
     delta_profile=profile_name=='delta-force' or profile_name.startswith('delta-force-')
@@ -285,21 +347,22 @@ def launch_command(p, args):
         if not any(t['label'] in faction_labels and t['label'].startswith(opposite+'_') for t in targets):
             targets=targets+[{**t,'label':opposite+'_'+t['label'].split('_',1)[1]}
                              for t in targets if t['label'] in faction_labels]
-    fps=pc.get('nominal_fps',120) if pc_input else capture['fps']
+    fps=pc.get('nominal_fps',120) if pc_input else (obs.get('fps',120) if obs_input else capture['fps'])
+    max_v="3000" if (not pc_input and not obs_input and args.mode=="hidg" and (valorant_profile or cs2_profile)) else "2000"
     command = [str(ROOT / "bin" / "aimbot"), "-m", str(engine_path(p)),
                "-c", ",".join(str(p["labels"].index(t["label"])) for t in targets),
                "--target-offsets", ",".join(str(t["y_percent"]) for t in targets),
                "--expected-classes", str(len(p["labels"])), "--preprocess", p["preprocess"],
                "-t", str(p["confidence"]), "-y", str(p["targets"][0]["y_percent"]),
                "-d", capture["device"], "-f", str(fps), "--capture-format", capture["format"],
-               "-r", str(p["fov"]), "-l", str(p["delay_ms"]), "-x", "2000", "-k", p.get("aim_key","both"),
+               "-r", str(p["fov"]), "-l", str(p["delay_ms"]), "-x", max_v, "-k", p.get("aim_key","both"),
                "--spd", ",".join(map(str, p["speed"])), "--ads-spd", ",".join(map(str, p["ads_speed"])),
                "-v", "y" if args.preview else "n", "-a", "n" if args.passthrough else "y", "-M", args.mode,
                "--max-frames", str(args.max_frames)]
     if args.mode=="hidg" and profile_name=="delta-force":
         # Delta Force uses twice the nominal command ceiling.
         command += ["--aim-output-limit","4000"]
-    command += ["--capture-size", f'{size}x{size}' if pc_input else f"{capture.get('width',1920)}x{capture.get('height',1080)}"]
+    command += ["--capture-size", f'{size}x{size}' if pc_input else (f'{obs_side}x{obs_side}' if obs_input else f"{capture.get('width',1920)}x{capture.get('height',1080)}")]
     if faction_ids is not None:command+=['--cs2-factions',' '.join(map(str,faction_ids))]
     direction_game=next((game for game,active in (('delta-force',delta_profile),('apex',apex_profile),
                                                   ('valorant',valorant_profile),('cs2',cs2_profile)) if active),None)
@@ -313,6 +376,8 @@ def launch_command(p, args):
         if args.mode!='hidg' and not(args.mode=='sim' and p['recoil'].get('observe_only',True)):
             raise ValueError('压枪需要HIDG输出；SIM仅支持观察模式')
         command+=['--recoil-data',recoil_data]
+        if args.mode=='hidg' and valorant_profile:
+            command+=['--recoil-hip-fire']
     secondary_fire=False
     if args.mode=='hidg' and (delta_profile or apex_profile) and p.get('recoil'):
         if delta_profile:command+=['--recoil-hip-fire']
@@ -357,6 +422,10 @@ def launch_command(p, args):
             if reticle_engine.is_file():
                 # Confidence selected by train_reticle_keypoint.py on validation frames.
                 command+=['--reticle-engine',str(reticle_engine),'0.69']
+    if obs_input:
+        command+=['--capture-source','obs','--obs-port',str(obs.get('port',18805)),
+                  '--obs-codec',obs.get('codec','h264'),'--obs-crop-size',str(obs_side)]
+        if obs.get('cuda_graph',True):command.append('--cuda-graph')
     if any(target.get('y_pixels',0) for target in targets):
         command += ['--target-y-pixels',','.join(str(target.get('y_pixels',0)) for target in targets)]
     if any(target.get('y_pixels_min_height',0) for target in targets):
@@ -364,7 +433,10 @@ def launch_command(p, args):
     heights=[target.get('min_height_px',0) for target in targets]
     if any(heights):
         command += ['--target-min-height',','.join(map(str,heights))]
-    if not pc_input and (capture.get("mjpeg_roi",False) or getattr(args,"mjpeg_roi",False)):command.append("--mjpeg-roi")
+    if not pc_input and not obs_input and capture.get("cuda_graph",True):
+        command.append("--cuda-graph")
+    if not pc_input and not obs_input and capture["format"]=="MJPG" and (capture.get("mjpeg_roi",False) or getattr(args,"mjpeg_roi",False)):
+        command.append("--mjpeg-roi")
     tracking=p.get('tracking',{})
     if tracking.get('fast_association',False):command.append('--fast-association')
     if (args.mode=='hidg' and delta_profile and pc_input and size==416 and tracking.get('fast_association',False)
@@ -388,6 +460,23 @@ def launch_command(p, args):
             command+=['--tracking-lead',f'{body_ms} {head_ms} {max_ms} {classes}']
     middle_toggle=args.mode=='hidg' and tracking.get('middle_hip_toggle',False)
     if middle_toggle:command.append('--middle-hip-toggle')
+    if args.mode=='hidg' and valorant_profile and tracking.get('spray_body_enabled',False):
+        selected_labels={t['label'] for t in targets}
+        spray_bodies=[str(i) for i,label in enumerate(p['labels']) if label in SPRAY_BODY_LABELS and label in selected_labels]
+        if not spray_bodies:
+            raise ValueError('扫射切身体中心模式需要目标列表中包含身体类别')
+        spray_heads=[str(i) for i,label in enumerate(p['labels']) if label in SPRAY_HEAD_LABELS and label in selected_labels]
+        recoil_cfg=p.get('recoil') or {}
+        weapon=(recoil_cfg.get('weapons') or {}).get(recoil_cfg.get('active_weapon') or '',{})
+        rpm=weapon.get('rpm')
+        period_ms=60000.0/rpm if isinstance(rpm,(int,float)) and not isinstance(rpm,bool) and rpm>0 else DEFAULT_SPRAY_PERIOD_MS
+        shots=tracking.get('spray_body_shots',DEFAULT_SPRAY_BODY_SHOTS)
+        y_pct=tracking.get('spray_body_y_percent',DEFAULT_SPRAY_BODY_Y_PERCENT)
+        command+=['--spray-body',f'{shots} {format(y_pct,".6g")} {format(period_ms,".6g")}',
+                  '--spray-body-classes',','.join(spray_bodies)]
+        if spray_heads:command+=['--spray-head-classes',','.join(spray_heads)]
+    if args.mode=='hidg' and valorant_profile and p.get('human_motion',{}).get('enabled',False):
+        command.append('--human-motion')
     flash=p.get('auto_flash',{})
     flash_enabled=args.mode=='hidg' and delta_profile and flash.get('enabled',False)
     if flash_enabled:command+=['--auto-flash-height',str(flash.get('min_height_px',150)),
@@ -414,6 +503,8 @@ def launch_command(p, args):
             # The shared 600 RPM fallback gives a 100 ms interval without a weapon card.
             wait=fire.get('burst_wait_ms',DEFAULT_CS2_BURST_WAIT_MS)
             command+=['--auto-fire-burst',f'100 {wait} 1 2']
+        if (valorant_profile or cs2_profile) and args.mode=='hidg' and fire.get('crouch_before_fire',False):
+            command+=['--auto-fire-crouch',str(fire.get('crouch_lead_ms',DEFAULT_CROUCH_LEAD_MS))]
     if fire_enabled or secondary_fire or middle_toggle or flash_enabled:
         selected={t['label'] for t in targets}
         faction_targets={'ct_head','ct_body','t_head','t_body'}

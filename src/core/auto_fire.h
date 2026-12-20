@@ -17,7 +17,7 @@ struct FireDetection {
     uint64_t sequence=0;
     float cx=0,cy=0,w=0,h=0,aim_x=0,aim_y=0,confidence=0;
     float sigma_x=0,sigma_y=0;
-    bool enemy=false,ai=false,body=false,continuous_hip=false;
+    bool enemy=false,ai=false,body=false,continuous_hip=false,velocity_trusted=false;
     uint64_t ballistic_selection=0;
     uint64_t cs2_faction=0;
     bool ballistic_enabled=false;
@@ -28,17 +28,18 @@ struct FireDetection {
 struct FireFrame {
     FireDetection box;
     uint64_t epoch=0;
-    bool valid=false,armed=false,continuous_hip=false,ballistic_ready=true,ads_ready=true;
+    bool valid=false,armed=false,continuous_hip=false,ballistic_ready=true,ads_ready=true,velocity_trusted=false;
     double age_ms=0,period_ms=20;
     float shift_x=0,shift_y=0;
     float observed_shift_x=0,observed_shift_y=0;
     float reference_x=0,reference_y=0;
 };
-enum class FireReason { Disabled,Disarmed,AdsSettling,NoTarget,Stale,Class,Confidence,BallisticRange,Alignment,Confirming,Ready,BurstPause };
+enum class FireReason { Disabled,Disarmed,AdsSettling,CrouchSettling,NoTarget,Stale,Class,Confidence,BallisticRange,Alignment,Confirming,Ready,BurstPause };
 inline const char* fire_reason(FireReason r){
     switch(r){
         case FireReason::Disabled:return "disabled";case FireReason::Disarmed:return "disarmed";
         case FireReason::AdsSettling:return "ads_settling";
+        case FireReason::CrouchSettling:return "crouch_settling";
         case FireReason::NoTarget:return "no_target";case FireReason::Stale:return "stale";
         case FireReason::Class:return "class";case FireReason::Confidence:return "confidence";
         case FireReason::BallisticRange:return "ballistic_range";
@@ -76,26 +77,33 @@ public:
         if(!std::isfinite(f.box.confidence)||f.box.confidence<c.min_confidence)return reject(FireReason::Confidence);
         if(!f.ballistic_ready)return reject(FireReason::BallisticRange);
         const auto& b=f.box;
-        // Three innovation standard deviations are an uncertainty guard, not a
-        // calibrated probability bound. Signed inset and the body-only scale
-        // explicitly expand the detection clip as well as the aim-centred window.
-        // At nonnegative inset and scale1, the clip remains the actual detection.
+        // 2-sigma uncertainty guard balances far-target responsiveness against
+        // detection jitter; signed inset and body_scale adjust the window.
+        constexpr float sigma_guard=2.0f;
         const float scale=b.body?c.body_scale:1.f,extent=1-2*c.inset;
-        float hx=b.w*.5f*extent*scale-3*b.sigma_x,hy=b.h*.5f*extent*scale-3*b.sigma_y;
-        float bx=b.w*.5f*std::max(1.f,extent)*scale-3*b.sigma_x;
-        float by=b.h*.5f*std::max(1.f,extent)*scale-3*b.sigma_y;
+        float hx=b.w*.5f*extent*scale-sigma_guard*b.sigma_x,hy=b.h*.5f*extent*scale-sigma_guard*b.sigma_y;
+        float bx=b.w*.5f*std::max(1.f,extent)*scale-sigma_guard*b.sigma_x;
+        float by=b.h*.5f*std::max(1.f,extent)*scale-sigma_guard*b.sigma_y;
         if(!std::isfinite(hx)||!std::isfinite(hy)||hx<=0||hy<=0||
            !std::isfinite(b.cx)||!std::isfinite(b.cy)||!std::isfinite(b.aim_x)||!std::isfinite(b.aim_y)||
            !std::isfinite(f.shift_x)||!std::isfinite(f.shift_y)||
            !std::isfinite(f.observed_shift_x)||!std::isfinite(f.observed_shift_y)||b.sigma_x<0||b.sigma_y<0||
            std::fabs(b.aim_x-b.cx)>b.w*.5f||std::fabs(b.aim_y-b.cy)>b.h*.5f)
             return reject(FireReason::Alignment);
-        auto inside=[&](float dx,float dy){
-            dx-=f.reference_x;dy-=f.reference_y;
-            return std::fabs(b.aim_x+dx)<=hx&&std::fabs(b.aim_y+dy)<=hy&&
-                   std::fabs(b.cx+dx)<=bx&&std::fabs(b.cy+dy)<=by;
+        auto inside_x=[&](float dx){
+            dx-=f.reference_x;
+            return std::fabs(b.aim_x+dx)<=hx&&std::fabs(b.cx+dx)<=bx;
         };
-        if(!inside(f.observed_shift_x,f.observed_shift_y)||!inside(f.shift_x,f.shift_y))return reject(FireReason::Alignment);
+        auto inside_y=[&](float dy){
+            dy-=f.reference_y;
+            return std::fabs(b.aim_y+dy)<=hy&&std::fabs(b.cy+dy)<=by;
+        };
+        // Moving targets shift across the capture latency window; when horizontal
+        // velocity is confirmed steady, trust Smith-predicted shift_x while still
+        // enforcing observed+predicted dual check on Y (protecting against crouch/jump).
+        if(!inside_y(f.observed_shift_y)||!inside_y(f.shift_y)||
+           (!f.velocity_trusted&&!inside_x(f.observed_shift_x))||!inside_x(f.shift_x))
+            return reject(FireReason::Alignment);
         // One-frame preference can react on a control tick using the latest
         // eligible observation plus accepted camera motion; no second-image wait.
         if(c.confirm_frames==1)consecutive_=1;
