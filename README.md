@@ -1,27 +1,37 @@
 # Jetson-aimbot Integration
 
-接手项目先读[项目交接文档](HANDOFF.md)，其中记录 Windows 工作树、Nano 实际部署、当前模型、验证和回退入口。
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-## 换一台 Windows 电脑快速使用（USB 免安装）
+运行在 **NVIDIA Jetson Orin Nano** 上的低延迟视觉推理、延迟感知闭环控制与 USB HID 鼠标透传/融合集成方案，提供浏览器图形控制台、四款 FPS 游戏配置与独立参数槽（三角洲行动、CS2、APEX、无畏契约）、三路图像采集输入（PC 原生 DXGI / OBS 中心裁剪 UDP 硬解 / USB 采集卡）、一键闭环自动标定及 `arena` 控制律仿真基准。
 
-沿用同一台已配置好的 Jetson Orin Nano 时，新 Windows 电脑无需安装 Python、Git、MinGW，也不必克隆完整模型仓库：
+> **上游致谢与协议**：本项目基于 [Horanzy/Jetson-aimbot](https://github.com/Horanzy/Jetson-aimbot) 的控制律、自动标定、USB `raw_gadget` 与 `arena` 框架扩展而来；本仓库新增的 Jetson Orin Nano 控制台、三路采集管线、模型管理、武器弹道与测试代码采用 [MIT License](LICENSE) 开源。仅限本地学习、控制律研究与离线/靶场测试使用。
 
-1. 给 Nano 接上独立电源，再用 USB 数据线接入新电脑。鼠标透传立即生效。
-2. 浏览器打开 [Nano 控制台](http://192.168.55.1:8765/)，点击「换电脑免安装抓屏包」下的 **下载电脑端便携包**（经 USB 局域网下载 `display-link.zip`，约 22 MB，含独立 Python 运行时、状态面板与预编译 SSSE3 加速库）。
-3. 解压后按需双击：
-   - **`1-临时启动.bat`**：即开即用，前台同时启动抓屏与视觉雷达，关闭窗口即退出（不写系统计划任务）。
-   - **`2-安装开机自启.bat`**：注册 `DisplayStream` 与 `DisplayStatus` 后台自启任务，后续插上 USB 自动工作。
-   - **`3-连接诊断.bat`**：一键检查 USB 网卡、Nano 连通性、本机显示器分辨率匹配及运行状态。
-   - **`5-卸载开机自启.bat`**：移除已注册的后台任务。
-4. 如果新电脑屏幕分辨率不是 `2560×1440`（例如 `1920×1080` 或 `3840×2160`），在控制台「识别与瞄点 → 电脑桌面分辨率」切换并点击「保存并应用」，电脑端发送程序与多屏匹配会自动跟随。
+---
 
-在开发机重新打包便携包：`python scripts/build_pc_portable.py`（输出 `build/pc-portable/display-link.zip`），同步至 Nano 对应路径后即可经控制台直接下载。
+## 核心特性与三路采集对比
 
-## Nano 快速开始
+支持在同一套 TensorRT + CUDA Graph + `ff_pi_acc` 控制链上按游戏自由切换三种输入源，每种输入源拥有独立的标定延迟与速度参数槽（`source_tuning`），切换互不覆盖：
 
-本仓库包含 Jetson Orin Nano 的识别程序、USB 鼠标透传、Windows 抓屏发送端、配置控制台，以及三角洲行动、CS2、APEX 和无畏契约的模型与配置。
+| 采集方式 | 工作原理 | 实测通道延迟参考（Orin Nano 8GB + Apex 416 INT8） | 适用场景 |
+|---|---|---|---|
+| **PC 原生 DXGI (`pc`)** | Windows 系统级 DXGI 桌面复制裁剪中心区域，无损编码经 USB 私有网口 (`192.168.55.1:18804`) 传输 | **`~12.4 ms`**（MAD `0.2 ms`），运行态总延迟 `~17.3 ms` | 追求物理极限最低延迟，不依赖采集卡 |
+| **OBS 中心推流 (`obs`)** | Windows OBS 显示器采集只裁中心 `416×416`/`640×640`，经 NVENC H.264/H.265 + MPEG-TS UDP (`192.168.55.1:18805`) 发给 Nano NVDEC 零排队硬解 | **`~25.5 ms`**（240Hz 推流，推理 **`~206 FPS`**），运行态总延迟 `~30.3 ms` | 偏好用官方 OBS 软件推流、无需采集卡且延迟低于普通采集卡 |
+| **USB 采集卡 (`camera`)** | 物理 HDMI 环出 → UVC 采集卡（支持自动探测 240Hz MJPG / 120Hz NV12 / 局部 ROI 解码） | **`~26–27 ms`**（1080p240 MJPG），运行态总延迟 `~31.5 ms` | 主机侧完全零软件运行 |
 
-直接克隆源码，再从 GitHub Releases 下载所需模型包（无需 Git LFS，公开仓库 Releases 下载不限流量）：
+> 注：以上延迟均为特定实机配置（2K 240Hz 独占全屏 + Orin Nano 8GB + `apex-yolo26m-416-int8`）下的双侧键自动标定实测值；不同显示器、分辨率与引擎会有差异，部署后请在本机靶场长按双侧键 5 秒自动标定。
+
+其他已集成能力：
+- **Nano 浏览器控制台**（`http://192.168.55.1:8765/`）：多游戏/多模型变体切换、三路采集源切换与实时管线监控、压枪曲线与下坠补偿、自动开火（含 CS2/瓦罗兰特开火前下蹲）、瓦罗兰特拟人运动与扫射切身体中心模式、风扇温控、一键关机。
+- **双侧键闭环自动标定**：自动实测通道延迟与 XY 逐轴灵敏度并持久写回当前采集源槽位。
+- **USB 身份与鼠标透传**：默认保持 L4T 出厂复合设备身份，无流或停用辅助时鼠标原样低延迟透传；可选身份策略见 [docs/usb-identity.md](docs/usb-identity.md)。
+
+---
+
+## 快速开始（Jetson Orin Nano）
+
+### 1. 克隆源码并从 GitHub Releases 下载模型
+
+模型资产通过 GitHub Releases 分发（无需 Git LFS，公开仓库 Releases 不限流量）：
 
 ```bash
 git clone https://github.com/111221212q-ux/Jetson-aimbot-integration.git
@@ -39,31 +49,64 @@ python3 scripts/download_models.py --pack all
 
 也可以直接前往 [GitHub Releases (`models-v1`)](https://github.com/111221212q-ux/Jetson-aimbot-integration/releases/tag/models-v1) 手动下载压缩包并解压到仓库根目录。
 
-- `engine/` 保存供 Nano 加载的 TensorRT 引擎。引擎需要匹配设备的 GPU 和 TensorRT 环境。本项目的 Nano 构建使用 TensorRT 10.3。
-- `onnx/` 保存 Nano 项目中可用的 ONNX 源模型。若引擎和目标设备不兼容，有对应 ONNX 的模型可以在目标设备重新构建。 [模型替换与构建说明](docs/nano-deployment.md#替换模型接口)
-- `profiles/` 保存游戏、模型路径、标签和输入尺寸。`scripts/models.py list` 列出配置，`check` 检查指定配置与引擎的契约。
+- `engine/`：预编译 TensorRT 引擎（绑定 GPU 与 TensorRT 10.3 / JetPack R36.4 环境）。
+- `onnx/`：跨设备通用的 ONNX 源模型；若目标设备 TensorRT 版本不同，可用 `scripts/convert.sh` 重建并经 `scripts/models.py replace` 替换，见 [docs/nano-deployment.md](docs/nano-deployment.md#替换模型接口)。
+- `profiles/`：游戏与模型变体配置，可用 `python3 scripts/models.py list` 和 `check <profile>` 校验契约。
 
-在装有 JetPack、CUDA、TensorRT 10 和 OpenCV 4 的 Nano 上编译，然后检查所需游戏配置。
+### 2. 在 Nano 上编译并启动图形控制台
+
+需要 JetPack R36（CUDA、TensorRT 10、OpenCV 4、GStreamer、`libjpeg-turbo8-dev`、`libzstd-dev`）：
 
 ```bash
 bash scripts/compile.sh
 python3 scripts/models.py list
 python3 scripts/models.py check delta-force
+
+# 前台直接启动控制台（或按下方模板安装 systemd 开机自启）
+sudo python3 webui/nano_server.py
 ```
 
-完成 Nano 的 USB 网络和 HID 配置后，已安装控制台服务的设备可以直接打开网页。需要前台启动时，在 Nano 的仓库目录执行 `sudo python3 webui/nano_server.py`。采集卡与 Windows 抓屏的配置方式见对应说明。 [Nano 控制台](http://192.168.55.1:8765/) · [部署说明](docs/nano-deployment.md) · [Windows 抓屏](docs/pc-input.md)
+安装为开机自启服务（模板位于 [webui/deploy/jetson-nano-console.service.example](webui/deploy/jetson-nano-console.service.example)）：
 
-当前Nano图形配置台：`http://192.168.55.1:8765/`，支持三角洲、CS/CS2、APEX、瓦洛兰特配置与切换，见[控制台说明](docs/nano-console.md)。USB复合设备默认保持出厂身份，`scripts/usb_identity.py apply --identity razer` 可写入厂商身份，代价与回退见[身份策略](docs/usb-identity.md)。
+```bash
+sudo cp webui/deploy/jetson-nano-console.service.example /etc/systemd/system/jetson-nano-console.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now jetson-nano-console.service
+```
 
-Nano 的 CS/CS2、三角洲模型配置与替换接口见 [Nano 部署说明](docs/nano-deployment.md)。
-使用 `python3 scripts/models.py list` 查看配置；`run <profile>` 默认只运行模拟，不发送 USB 输出。
-JSON配置支持按触发周期保持目标、失配暂停和换目标清态；`control.response_scale`、`control.integral_cap_scale`、`control.feedforward_scale` 分别控制响应带宽、积分输出上限和速度前馈，默认均为1。三角洲的开镜计算配置、有限搜索与验证限制见[控制参数报告](docs/control-tuning.md)。
-三角洲启用异步MJPG局部解码，保持1080p50和中心原像素裁剪，实测程序CPU用量约下降21%；采集后软件路径约缩短2.7ms。开关、同图回归和帧率限制见[采集优化报告](docs/pipeline-latency.md)。
-三角洲的高优化 416 模式在电脑端中心裁剪 932×932，再缩放到 416×416 发送。模型名称和实际运行尺寸可从 Nano 控制台读取。原像素裁剪和其他输入尺寸也可在控制台切换，尺寸契约见[416 模式说明](docs/pc-416-mode.md)。
+启动后在 Windows 浏览器访问 [http://192.168.55.1:8765/](http://192.168.55.1:8765/) 即可完成全部配置与切换，详细说明见 [docs/nano-console.md](docs/nano-console.md)。
 
-单目标跟踪支持横向反向检测和逐帧抓屏时间对齐。APEX 在 932→416 开镜模式下使用自身标定数据，技术边界见[跟踪说明](docs/fast-target-tracking.md)。`engine/red-dot-932-to-416.engine` 与对应 ONNX 提供中心 128×128 区域的红点准星检测，验证范围限于训练录像中使用的瞄具。
+---
 
-`profiles/` 中的四款游戏配置来自 Nano 的保存状态，包括武器卡、倍镜灵敏度和个人调参。配置可在控制台调整，复制到其他设备后需按实际游戏设置标定。
+## OBS 240Hz 中心裁剪低延迟推流指南
+
+若希望使用 OBS Studio 向 Nano 推流（以 `416×416` 模型为例）：
+
+1. **视频（设置 → 视频）**：基础（画布）分辨率 `416x416`、输出（缩放）分辨率 `416x416`、帧率改「分数帧率」`240 / 1`（或整数帧率 `120`）。
+2. **来源**：添加「显示器采集（DXGI 桌面复制）」，取消「捕获鼠标指针」，右键来源执行 **「变换 → 重置变换」→「变换 → 居中到屏幕」**（保持 1:1 原始像素裁剪中心准星区域，不要缩放）。
+3. **输出（高级 → 录像 → 自定义输出 FFmpeg → 输出到 URL）**：
+   - URL：`udp://192.168.55.1:18805?pkt_size=1316`
+   - 容器格式：`mpegts`，**混流器设置**：`flush_packets=1 muxdelay=0 muxpreload=0`
+   - 视频码率：`25000 Kbps`，关键帧间隔：`60`（120Hz 用 `18000` / `30`），取消所有音轨
+   - 视频编码器：`h264_nvenc`，**编码器设置**：`preset=p1 tune=ull zerolatency=1 bf=0 rc=cbr delay=0 rc-lookahead=0`
+4. **启动**：在 Nano 控制台将游戏采集源切换为 **「OBS 中心推流（UDP 硬解）」** 并点「保存并应用」，在 OBS 主界面点 **「开始录制」**，随后进靶场长按鼠标双侧键 5 秒自动标定即可。
+
+---
+
+## Windows PC 原生抓屏（USB 免安装便携包）
+
+沿用已配置好的 Jetson Orin Nano 时，新 Windows 电脑无需安装 Python、Git 或编译环境：
+
+1. 给 Nano 接上独立电源并用 USB 数据线接入电脑，鼠标透传立即生效。
+2. 浏览器打开 [Nano 控制台](http://192.168.55.1:8765/)，点击 **下载电脑端便携包**（经 USB 局域网下载 `display-link.zip`，约 22 MB，含独立 Python 运行时、状态面板与预编译 SSSE3 加速库）。
+3. 解压后按需双击 `1-临时启动.bat`、`2-安装开机自启.bat`、`3-连接诊断.bat` 或 `5-卸载开机自启.bat`。
+4. 如桌面分辨率不是 `2560×1440`，在控制台切换桌面分辨率并点击「保存并应用」即可自动跟随。
+
+开发机重新打包便携包：`python scripts/build_pc_portable.py`（输出 `build/pc-portable/display-link.zip`）。详细协议与原理见 [docs/pc-input.md](docs/pc-input.md)、[docs/pc-416-mode.md](docs/pc-416-mode.md)、[docs/pipeline-latency.md](docs/pipeline-latency.md)、[docs/control-tuning.md](docs/control-tuning.md) 与维护手册 [HANDOFF.md](HANDOFF.md)。
+
+---
+
+## Technical Reference (Upstream Core Architecture)
 
 AI visual aimbot running on an NVIDIA Jetson Orin. The Jetson receives the game picture through a capture card, detects targets with TensorRT YOLO, and computes mouse corrections with a delay-aware control law. Commands are merged with the real mouse and emitted through a userspace USB device stack built on the kernel's `raw_gadget` (the device identifies as a generic USB mouse), so it behaves like an ordinary mouse.
 

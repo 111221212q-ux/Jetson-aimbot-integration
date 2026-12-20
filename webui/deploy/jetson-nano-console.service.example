@@ -1,0 +1,24 @@
+# Example systemd unit for the Jetson Orin Nano JSON Web Console (webui/nano_server.py).
+#
+# Install on Jetson Orin Nano:
+#   sudo cp webui/deploy/jetson-nano-console.service.example /etc/systemd/system/jetson-nano-console.service
+#   # Edit WorkingDirectory / ExecStart if your checkout path differs from /home/nvidia/projects/Jetson-aimbot
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now jetson-nano-console.service
+#   systemctl status jetson-nano-console.service --no-pager
+
+[Unit]
+Description=Jetson Orin Nano Aimbot JSON Console
+After=network-online.target nv-l4t-usb-device-mode.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/nvidia/projects/Jetson-aimbot
+ExecStart=/usr/bin/python3 /home/nvidia/projects/Jetson-aimbot/webui/nano_server.py
+Restart=always
+RestartSec=2
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target
