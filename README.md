@@ -21,14 +21,23 @@
 
 本仓库包含 Jetson Orin Nano 的识别程序、USB 鼠标透传、Windows 抓屏发送端、配置控制台，以及三角洲行动、CS2、APEX 和无畏契约的模型与配置。
 
-先安装 Git LFS，并用已获仓库访问权限的 GitHub 账号克隆。模型文件会检出到 `engine/` 和 `onnx/`。
+直接克隆源码，再从 GitHub Releases 下载所需模型包（无需 Git LFS，公开仓库 Releases 下载不限流量）：
 
 ```bash
-git lfs install
 git clone https://github.com/111221212q-ux/Jetson-aimbot-integration.git
 cd Jetson-aimbot-integration
-git lfs pull
+
+# 1) 推荐：下载四款游戏预编译 TensorRT 10.3 引擎精简包（约 82 MB，适用于 Jetson Orin Nano）
+python3 scripts/download_models.py --pack recommended
+
+# 2) 可选：下载 ONNX 源模型（约 101 MB，供其他设备/TensorRT 版本自行 trtexec 重建）
+python3 scripts/download_models.py --pack onnx
+
+# 3) 可选：下载全部 FP16/INT8/旧版引擎变体（约 877 MB）
+python3 scripts/download_models.py --pack all
 ```
+
+也可以直接前往 [GitHub Releases (`models-v1`)](https://github.com/111221212q-ux/Jetson-aimbot-integration/releases/tag/models-v1) 手动下载压缩包并解压到仓库根目录。
 
 - `engine/` 保存供 Nano 加载的 TensorRT 引擎。引擎需要匹配设备的 GPU 和 TensorRT 环境。本项目的 Nano 构建使用 TensorRT 10.3。
 - `onnx/` 保存 Nano 项目中可用的 ONNX 源模型。若引擎和目标设备不兼容，有对应 ONNX 的模型可以在目标设备重新构建。 [模型替换与构建说明](docs/nano-deployment.md#替换模型接口)
@@ -95,8 +104,8 @@ arena/     pure-Python control-law simulator + benchmark suite
 webui/     browser control panel (FastAPI + vanilla JS): profile params, start/stop,
            hot-param push, calibration button, model/compile tasks, log stream
 build/     per-TU object files (not committed)
-engine/    TensorRT engines tracked through Git LFS
-onnx/      ONNX models tracked through Git LFS
+engine/    TensorRT engines (downloaded from GitHub Releases, not tracked in Git)
+onnx/      ONNX models (downloaded from GitHub Releases, not tracked in Git)
 ```
 
 ## Parameter face

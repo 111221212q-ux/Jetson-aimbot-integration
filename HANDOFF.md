@@ -125,7 +125,7 @@ ls -l /dev/hidg0
 
 ## 6. 模型、数据和最新 AY 发布
 
-`engine/` 存 Nano 的 TensorRT 引擎，`onnx/` 存发布的源模型。两处文件按 [Git LFS 属性](.gitattributes) 管理。新检出用 `git lfs pull` 后确认文件大小和 `contract.sha256`，再在目标设备反序列化。引擎绑定 TensorRT 和设备环境。不同 GPU、TensorRT 或插件版本需要取 ONNX 在目标设备重建。
+`engine/` 存 Nano 的 TensorRT 引擎，`onnx/` 存发布的源模型。两处大文件通过 GitHub Releases（标签 `models-v1`）分发，不再占用 Git LFS 流量；新检出后执行 `python3 scripts/download_models.py --pack recommended`（或 `onnx` / `all`）自动下载并校验 SHA256，再确认 `contract.sha256` 并在目标设备反序列化。引擎绑定 TensorRT 和设备环境。不同 GPU、TensorRT 或插件版本需要取 ONNX 在目标设备重建。
 
 ### 选择和替换
 

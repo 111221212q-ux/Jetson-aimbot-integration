@@ -11,13 +11,11 @@ bin/
 dataset/
 trt_timing_cache.cache
 
-# ---- 发布模型目录（由 Git LFS 跟踪） ----
+# ---- 模型资产目录（通过 GitHub Releases 分发，不进 Git 仓库） ----
 engine/*
 onnx/*
 *.engine
 *.onnx
-!/engine/*.engine
-!/onnx/*.onnx
 
 # ---- WebUI 运行时状态 (config/profile/历史, 只留在设备上) ----
 webui/data/
